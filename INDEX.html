@@ -741,6 +741,7 @@ function catalogCartItems(){
   return Object.entries(catalogCart).map(([productId,item])=>{
     const product=products.find(p=>p.id===productId);
     if(!product)return null;
+    if(String(product.category||'').trim().toUpperCase()==='MQS'&&(product.available===false||!mqsHasValues(product)))return null;
     const unitType=item.unitType||'each';
     const qty=Number(item.qty||0);
     const price=productPriceForUnit(product,unitType);
@@ -1266,14 +1267,9 @@ async function saveMQSBulk(){
     for(const row of rows){
       const sameFormat=existingGroup.filter(p=>mqsFormatKey(p)===row.key);
       const existing=sameFormat[0]||null;
-      if(!rowHasInput(row)&&!existing)continue;
-      // Tijdens bewerken: als de velden niet geladen/gewijzigd zijn, behoud de bestaande waarden.
-      if(existing && editingMQSOriginalName && !rowHasInput(row)){
-        row.code=existing.codeEach||existing.productCode||'';
-        row.price=Number(existing.priceEach??existing.price??0);
-        row.crtCode=existing.codeCrt||'';
-        row.crtPrice=Number(existing.priceCrt||0);
-        row.crt=Number(existing.unitsPerCarton||0);
+      if(row.price<=0&&row.crtPrice<=0&&row.crt<=0){
+        for(const p of sameFormat)await setDoc(doc(db,'catalogProducts',p.id),{price:0,priceEach:0,priceCrt:0,unitsPerCarton:0,codeEach:'',productCode:'',codeCrt:'',available:false},{merge:true});
+        continue;
       }
       const data={
         name:productName,
@@ -1296,7 +1292,7 @@ async function saveMQSBulk(){
         expiryDate2:exp2,
         barcode:'',
         notes,
-        available:true,
+        available:existing&&!mqsHasValues(existing)?true:(existing?.available!==false),
         photoData:photoData||existing?.photoData||'',
         updatedAt:serverTimestamp()
       };
@@ -3937,7 +3933,7 @@ function addAdminAvailabilityControls(){
     wrap.className='admin-card-availability no-print';
 
     if(isMQSGroup){
-      const variants=dedupeMQSVariants(targetProducts);
+      const variants=dedupeMQSVariants(targetProducts.filter(mqsHasValues));
       wrap.innerHTML=`<span class="avail-label">Beschikbaar per gewicht:</span>
         ${variants.map(p=>{
           const available=p.available!==false;
@@ -4001,11 +3997,13 @@ function addAdminAvailabilityControls(){
   });
 }
 
+function mqsHasValues(p){return Number(p.priceEach??p.price??0)>0||Number(p.priceCrt||0)>0||Number(p.unitsPerCarton||0)>0;}
 function render(){
   const searchEl=$('search'), categoryEl=$('category'), availabilityEl=$('availability');
   if(!searchEl||!categoryEl||!availabilityEl||!$('grid')||!$('categoryJumpbar'))return;
   const q=String(searchEl.value||'').toLowerCase(),selectedCategory=String(categoryEl.value||'all'),a=String(availabilityEl.value||'all');
   const filtered=products.filter(p=>{
+    if(String(p.category||'').trim().toUpperCase()==='MQS'&&!mqsHasValues(p))return false;
     const t=`${p.name||''} ${weightText(p)} ${normalizedCodes(p).each} ${normalizedCodes(p).p12} ${normalizedCodes(p).pack} ${normalizedCodes(p).crt} ${p.barcode||''} ${p.category||''}`.toLowerCase();
     return p.internalOnly!==true&&(!q||t.includes(q))&&(selectedCategory==='all'||(p.category||'OVERIG')===selectedCategory)&&(a==='all'||(a==='available'?p.available!==false:p.available===false));
   });
@@ -4098,7 +4096,7 @@ function render(){
             const hasCrtPrice=crtPrice>0&&crt>0;
             return `<div class="mqs-variant" data-mqs-product="${p.id}">
               <div class="mqs-variant-head">
-                <span>${safe(mqsVariantLabel(p))}</span>
+                <span>${safe(mqsVariantLabel(p))}</span>${p.available===false?'<span style="color:#b91c1c">Uitverkocht</span>':''}
               </div>
               <div class="price-lines">
                 ${price>0?`<div class="price-line"><span class="price-label">${mqsVariantLabel(p).toUpperCase()}</span><strong>CG ${price.toFixed(2)}</strong></div>`:''}
@@ -4110,12 +4108,12 @@ function render(){
                 ${nearestExpiryDate(p)?`<div class="exp-line"><strong>EXP:</strong> ${safe(formatDate(nearestExpiryDate(p)))}</div>`:''}
               </div>
               <div class="mqs-order-row" style="grid-template-columns:110px 1fr 90px">
-                <select class="mqs-order-unit" data-product="${p.id}">
+                <select class="mqs-order-unit" ${p.available===false?'disabled':''} data-product="${p.id}">
                   <option value="each"${current.unitType!=='crt'?' selected':''}>${mqsVariantLabel(p).toUpperCase()}</option>
                   ${crtPrice>0?`<option value="crt"${current.unitType==='crt'?' selected':''}>CRT</option>`:''}
                 </select>
                 <span>Aantal</span>
-                <input class="mqs-order-qty" data-product="${p.id}" type="number" min="0" step="1" placeholder="0" value="${current.qty||''}">
+                <input class="mqs-order-qty" ${p.available===false?'disabled':''} data-product="${p.id}" type="number" min="0" step="1" placeholder="0" value="${current.qty||''}">
               </div>
             </div>`;
           }).join('');

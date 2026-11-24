@@ -723,6 +723,7 @@ function catalogCartItems(){
   return Object.entries(catalogCart).map(([productId,item])=>{
     const product=products.find(p=>p.id===productId);
     if(!product)return null;
+    if(String(product.category||'').trim().toUpperCase()==='MQS'&&(product.available===false||!mqsHasValues(product)))return null;
     const unitType=item.unitType||'each';
     const qty=Number(item.qty||0);
     const special=!!item.special&&!!product.specialActive&&['each','crt'].includes(unitType)&&Number(unitType==='crt'?product.specialCrtPrice:product.specialEachPrice)>0;
@@ -1170,12 +1171,15 @@ async function saveMQSBulk(){
     {key:'500',format:'500',label:'500 gr',weightValue:500,weightUnit:'gr',actualWeightKg:0,code:$('mqsCode500').value.trim(),price:Number($('mqsPrice500').value||0),crtCode:$('mqsCrtCode500').value.trim(),crtPrice:Number($('mqsCrtPrice500').value||0),crt:Number($('mqsCrt500').value||0)},
     {key:'kg',format:'KG',label:'KG',weightValue:1,weightUnit:'kg',actualWeightKg:Number($('mqsActualKg').value||0),code:$('mqsCodeKg').value.trim(),price:Number($('mqsPriceKg').value||0),crtCode:$('mqsCrtCodeKg').value.trim(),crtPrice:Number($('mqsCrtPriceKg').value||0),crt:Number($('mqsCrtKg').value||0)}
   ];
-  if(rows.every(r=>!r.code&&r.price<=0&&!r.crtCode&&r.crtPrice<=0&&r.crt<=0))return msg($('formMsg'),'Vul minstens één MQS-formaat in.',true);
+  if(!editingMQSOriginalName&&rows.every(r=>r.price<=0&&r.crtPrice<=0&&r.crt<=0))return msg($('formMsg'),'Vul minstens één MQS-formaat in.',true);
   try{
     for(const row of rows){
-      if(!row.code&&row.price<=0&&!row.crtCode&&row.crtPrice<=0&&row.crt<=0)continue;
       const lookupName=(editingMQSOriginalName||productName).trim().toLowerCase();
       const existing=products.find(p=>String(p.category||'').trim().toUpperCase()==='MQS'&&String(p.name||'').trim().toLowerCase()===lookupName&&mqsFormatKey(p)===row.key);
+      if(row.price<=0&&row.crtPrice<=0&&row.crt<=0){
+        if(existing)await setDoc(doc(db,'catalogProducts',existing.id),{price:0,priceEach:0,priceCrt:0,unitsPerCarton:0,codeEach:'',productCode:'',codeCrt:'',available:false},{merge:true});
+        continue;
+      }
       const data={
         name:productName,
         category:'MQS',
@@ -1197,7 +1201,7 @@ async function saveMQSBulk(){
         expiryDate2:exp2,
         barcode:'',
         notes,
-        available:true,
+        available:existing&&!mqsHasValues(existing)?true:(existing?.available!==false),
         photoData:photoData||existing?.photoData||'',
         updatedAt:serverTimestamp()
       };
@@ -3899,6 +3903,16 @@ function addAdminAvailabilityControls(){
 
     const wrap=document.createElement('div');
     wrap.className='admin-card-availability no-print';
+    if(editBtn.classList.contains('edit-mqs-group')){
+      wrap.innerHTML='<span class="avail-label">Beschikbaar per gewicht:</span>';
+      targetProducts.filter(mqsHasValues).forEach(p=>{
+        const row=document.createElement('div');
+        row.innerHTML=`<strong>${safe(mqsVariantLabel(p))}</strong> <button type="button" data-v="1" class="${p.available!==false?'active':''}">JA</button> <button type="button" data-v="0" class="${p.available===false?'active':''}">NEE</button>`;
+        row.querySelectorAll('button').forEach(b=>b.onclick=()=>setCatalogAvailability(p.id,b.dataset.v==='1'));
+        wrap.appendChild(row);
+      });
+      card.querySelector('.product-admin-actions').before(wrap);return;
+    }
     const isAvailable=targetProducts.some(p=>p.available!==false);
     wrap.innerHTML=`<span class="avail-label">Beschikbaar:</span>
       <button type="button" class="${isAvailable?'active':''}" data-v="1">JA</button>
@@ -3936,11 +3950,13 @@ function sharedCategoryCompare(a,b){
  if(ai!==-1||bi!==-1)return ai===-1?1:bi===-1?-1:ai-bi;
  return String(a).localeCompare(String(b),'nl',{sensitivity:'base'});
 }
+function mqsHasValues(p){return Number(p.priceEach??p.price??0)>0||Number(p.priceCrt||0)>0||Number(p.unitsPerCarton||0)>0;}
 function render(){
   const searchEl=$('search'), categoryEl=$('category'), availabilityEl=$('availability');
   if(!searchEl||!categoryEl||!availabilityEl||!$('grid')||!$('categoryJumpbar'))return;
   const q=String(searchEl.value||'').toLowerCase(),selectedCategory=String(categoryEl.value||'all'),a=String(availabilityEl.value||'all');
   const filtered=products.filter(p=>{
+    if(String(p.category||'').trim().toUpperCase()==='MQS'&&!mqsHasValues(p))return false;
     const t=`${p.name||''} ${weightText(p)} ${normalizedCodes(p).each} ${normalizedCodes(p).p12} ${normalizedCodes(p).pack} ${normalizedCodes(p).crt} ${p.barcode||''} ${p.category||''}`.toLowerCase();
     return p.internalOnly!==true&&(!q||t.includes(q))&&(selectedCategory==='all'||(p.category||'OVERIG')===selectedCategory)&&(a==='all'||(a==='available'?p.available!==false:p.available===false));
   });
@@ -4021,7 +4037,7 @@ function render(){
             const hasCrtPrice=crtPrice>0&&crt>0;
             return `<div class="mqs-variant" data-mqs-product="${p.id}">
               <div class="mqs-variant-head">
-                <span>${safe(mqsVariantLabel(p))}</span>
+                <span>${safe(mqsVariantLabel(p))}</span>${p.available===false?'<span style="color:#b91c1c">Uitverkocht</span>':''}
               </div>
               <div class="price-lines">
                 ${price>0?`<div class="price-line"><span class="price-label">EACH</span><strong>CG ${price.toFixed(2)}</strong></div>`:''}
@@ -4033,12 +4049,12 @@ function render(){
                 ${nearestExpiryDate(p)?`<div class="exp-line"><strong>EXP:</strong> ${safe(formatDate(nearestExpiryDate(p)))}</div>`:''}
               </div>
               <div class="mqs-order-row" style="grid-template-columns:110px 1fr 90px">
-                <select class="mqs-order-unit" data-product="${p.id}">
+                <select class="mqs-order-unit" ${p.available===false?'disabled':''} data-product="${p.id}">
                   <option value="each" ${current.unitType==='each'?'selected':''}>EACH</option>
                   ${hasCrtPrice?`<option value="crt" ${current.unitType==='crt'?'selected':''}>CRT</option>`:''}
                 </select>
                 <span>Aantal</span>
-                <input class="mqs-order-qty" data-product="${p.id}" type="number" min="0" step="1" placeholder="0" value="${current.qty||''}">
+                <input class="mqs-order-qty" ${p.available===false?'disabled':''} data-product="${p.id}" type="number" min="0" step="1" placeholder="0" value="${current.qty||''}">
               </div>
             </div>`;
           }).join('');
