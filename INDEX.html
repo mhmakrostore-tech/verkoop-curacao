@@ -691,7 +691,7 @@ window.addEventListener('unhandledrejection',function(e){
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signOut,signInWithEmailAndPassword} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js';
-import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
+import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocsFromServer,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
 
 const firebaseConfig={apiKey:"AIzaSyAzN8MArYYQhIdhKkZwAI0EiBZla57l-Jg",authDomain:"verkoop-curacao.firebaseapp.com",projectId:"verkoop-curacao",storageBucket:"verkoop-curacao.firebasestorage.app",messagingSenderId:"469707957925",appId:"1:469707957925:web:ab89dc2f2f04ea61188f4c"};
 const OWNER='makro@maxiwholesale.com',ADMIN_EMAILS=[OWNER,'mh.makrostore@gmail.com'],SALES_EMAIL='order@curacao.com',appFirebase=initializeApp(firebaseConfig),auth=getAuth(appFirebase),db=getFirestore(appFirebase),$=id=>document.getElementById(id);
@@ -788,23 +788,48 @@ function orderNumber(){
   const now=new Date();
   return `VC-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
 }
+function pickYear(date=new Date()){
+  return new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'America/Curacao'}).format(date);
+}
+const pickHigh=new Map();
+function pickMax(rows,year){
+  let max=pickHigh.get(year)||0;
+  for(const s of rows)for(const value of [s.pickOrderNumber,s.orderNumber]){
+    const m=/^(\d{2})-(\d+)$/.exec(String(value||'').trim());
+    if(m&&m[1]===year.slice(-2)&&Number.isSafeInteger(+m[2]))max=Math.max(max,+m[2]);
+  }
+  return max;
+}
+function pickLabel(year,n){return year.slice(-2)+'-'+String(n).padStart(2,'0')}
 function nextPickOrderNumber(){
-  const yy=String(new Date().getFullYear()).slice(-2);
-  let max=0;
-  (sales||[]).forEach(s=>{
-    [s.pickOrderNumber,s.orderNumber].forEach(value=>{
-      const m=String(value||'').match(new RegExp('^'+yy+'-(\\d+)$'));
-      if(m)max=Math.max(max,Number(m[1])||0);
-    });
+  const year=pickYear();
+  return pickLabel(year,pickMax(sales,year)+1);
+}
+async function saveNumberedSale(data){
+  const year=pickYear(),prefix=year.slice(-2)+'-';
+  if(!pickHigh.has(year)){
+    const snapshot=await getDocsFromServer(query(collection(db,'sales'),where('pickOrderNumber','>=',prefix),where('pickOrderNumber','<',prefix+':')));
+    pickHigh.set(year,pickMax(snapshot.docs.map(d=>d.data()),year));
+  }
+  const result=await runTransaction(db,async tx=>{
+    let n=pickMax(sales,year);
+    for(;;){
+      const number=pickLabel(year,++n);
+      const ref=doc(db,'sales','pick-'+year+'-'+n);
+      if((await tx.get(ref)).exists())continue;
+      tx.set(ref,{...data,orderNumber:number,pickOrderNumber:number});
+      return n;
+    }
   });
-  return `${yy}-${String(max+1).padStart(2,'0')}`;
+  pickHigh.set(year,Math.max(result,pickHigh.get(year)||0));
+  return pickLabel(year,result);
 }
 function currentCatalogOrderNumber(){
   if(editingSaleId){
     const sale=(sales||[]).find(s=>s.id===editingSaleId);
     return String(sale?.pickOrderNumber||sale?.orderNumber||'').trim()||nextPickOrderNumber();
   }
-  if(!draftPickOrderNumber)draftPickOrderNumber=nextPickOrderNumber();
+  draftPickOrderNumber=nextPickOrderNumber();
   return draftPickOrderNumber;
 }
 function barcodeCodeForOrderItem(item,product){
@@ -924,8 +949,8 @@ async function saveCatalogOrder(){
       await setDoc(doc(db,'sales',editingSaleId),data,{merge:true});
       msg($('catalogOrderMessage'),'Bestelling aangepast.');
     }else{
-      await addDoc(collection(db,'sales'),{...data,createdAt:serverTimestamp()});
-      msg($('catalogOrderMessage'),'Bestelling opgeslagen.');
+      const savedNumber=await saveNumberedSale({...data,createdAt:serverTimestamp()});
+      msg($('catalogOrderMessage'),'Bestelling opgeslagen. Bon '+savedNumber);
     }
     rememberCustomerName(customerName);
     clearCatalogOrder();
@@ -3405,7 +3430,7 @@ async function saveCredit(){
   if(!items.length)return msg($('creditMessage'),'Voeg minstens één product en aantal toe.',true);
   try{
     await ensureCustomerExists(customerName);
-    await addDoc(collection(db,'sales'),{
+    await saveNumberedSale({
       recordType:'credit',
       isCredit:true,
       customerName,
@@ -3433,7 +3458,7 @@ async function saveSale(){
   const total=items.reduce((s,x)=>s+x.qty*x.price,0);
   try{
     await ensureCustomerExists(customerName);
-    await addDoc(collection(db,'sales'),{
+    await saveNumberedSale({
       customerName,
       orderType:selectedType,
       creditOption:!!document.getElementById('saleCreditOption')?.checked,
