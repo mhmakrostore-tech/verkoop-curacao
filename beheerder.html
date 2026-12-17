@@ -722,15 +722,40 @@ function storedOrderLabel(s){
   return base+(credit?' + CREDIT':'');
 }
 
+
+function spPrices(p){
+ if(!p.specialActive)return [];
+ return [['each',p.specialEachPrice],['p12',p.specialP12Price],['crt',p.specialCrtPrice]].map(([u,v])=>[u,Number(v)]).filter(([u,n])=>Number.isFinite(n)&&n>0);
+}
+function spOnly(p){return !!p.specialActive&&p.specialOnly===true}
+function spOptions(p,current,normal){
+ if(!p.specialActive)return normal;
+ const specials=spPrices(p).map(([u,v])=>`<option value="special-${u}" ${current.unitType==='special-'+u?'selected':''}>${u.toUpperCase()} SPECIAL · CG ${v.toFixed(2)}</option>`).join('');
+ return (spOnly(p)?'':normal)+specials;
+}
+function spInfo(p){
+ if(!p.specialActive)return '';
+ return '<div style="font-weight:bold;color:#b91c1c;padding:5px 0">'+(spOnly(p)?'ALLEEN SPECIAL':'SPECIAL')+'<br>'+spPrices(p).map(([u,n])=>u.toUpperCase()+' CG '+n.toFixed(2)).join(' · ')+'</div>';
+}
+function spMode(p){
+ if(currentRole!=='owner')return '';
+ return '<label style="grid-column:1/-1;font-weight:700">Prijskeuze voor de verkoper<select class="sp-mode" style="width:100%"><option value="both">Normaal en SPECIAL</option><option value="only" '+(p.specialOnly?'selected':'')+'>Alleen SPECIAL</option></select></label>';
+}
 function catalogCartItems(){
   return Object.entries(catalogCart).map(([productId,item])=>{
     const product=products.find(p=>p.id===productId);
     if(!product)return null;
     if(String(product.category||'').trim().toUpperCase()==='MQS'&&(product.available===false||!mqsHasValues(product)))return null;
-    const unitType=item.unitType||'each';
+    const choice=item.unitType||'each';
+    const unitType=choice.replace(/^special-/,'');
+    const special=!!product.specialActive&&(choice.startsWith('special-')||spOnly(product));
     const qty=Number(item.qty||0);
-    const special=!!item.special&&!!product.specialActive&&['each','crt'].includes(unitType)&&Number(unitType==='crt'?product.specialCrtPrice:product.specialEachPrice)>0;
-    const price=special?Number(unitType==='crt'?product.specialCrtPrice:product.specialEachPrice):productPriceForUnit(product,unitType);
+    const offer=spPrices(product).find(([u])=>u===unitType);
+    if(special&&!offer){
+      alert('Prijs gewijzigd voor '+productDisplayName(product)+'. Kies de eenheid opnieuw.');
+      throw new Error('SPECIAL niet beschikbaar');
+    }
+    const price=special?offer[1]:productPriceForUnit(product,unitType);
     return {
       isSpecial:special,
       productId,
@@ -889,7 +914,7 @@ function editSavedOrder(id){
   const creditOpt=document.getElementById('catalogCreditOption'); if(creditOpt)creditOpt.checked=editCredit;
   catalogCart={};
   (sale.items||[]).forEach(item=>{
-    if(item.productId)catalogCart[item.productId]={unitType:item.unitType||'each',qty:Number(item.qty||0),special:!!item.isSpecial};
+    if(item.productId)catalogCart[item.productId]={unitType:(item.isSpecial?'special-':'')+(item.unitType||'each'),qty:Number(item.qty||0)};
   });
   document.querySelector('[data-tab="catalog"]').click();
   render();
@@ -4149,20 +4174,20 @@ function render(){
               <div class="mqs-variant-head">
                 <span>${safe(mqsVariantLabel(p))}</span>${p.available===false?'<span style="color:#b91c1c">Uitverkocht</span>':''}
               </div>
-              <div class="price-lines">
+              ${spInfo(p)}${spOnly(p)?'':`<div class="price-lines">
                 ${price>0?`<div class="price-line"><span class="price-label">EACH</span><strong>CG ${price.toFixed(2)}</strong></div>`:''}
                 ${hasCrtCount?(hasCrtPrice?`<div class="price-line"><span class="price-label">CRT (${crt} PCS)</span><strong>CG ${crtPrice.toFixed(2)}</strong></div>`:`<div class="price-line"><span class="price-label">CRT</span><strong>${crt} PCS</strong></div>`):''}
               </div>
-              <div class="mqs-variant-meta">
+              `}<div class="mqs-variant-meta">
                 ${code?`EACH Code: ${safe(code)}`:''}
                 ${hasCrtCount&&crtCode?`<div>CRT Code: ${safe(crtCode)}</div>`:''}
                 ${nearestExpiryDate(p)?`<div class="exp-line"><strong>EXP:</strong> ${safe(formatDate(nearestExpiryDate(p)))}</div>`:''}
               </div>
               <div class="mqs-order-row" style="grid-template-columns:110px 1fr 90px">
-                <select class="mqs-order-unit" ${p.available===false?'disabled':''} data-product="${p.id}">
+                <select class="mqs-order-unit" ${p.available===false?'disabled':''} data-product="${p.id}">${spOptions(p,current,`
                   <option value="each" ${current.unitType==='each'?'selected':''}>EACH</option>
                   ${hasCrtPrice?`<option value="crt" ${current.unitType==='crt'?'selected':''}>CRT</option>`:''}
-                </select>
+                `)}</select>
                 <span>Aantal</span>
                 <input class="mqs-order-qty" ${p.available===false?'disabled':''} data-product="${p.id}" type="number" min="0" step="1" placeholder="0" value="${current.qty||''}">
               </div>
@@ -4177,11 +4202,11 @@ function render(){
               <div class="mqs-variants">${variantsHtml}</div>
               <div class="special-admin-controls no-print" style="margin:9px 0;padding:9px;border:2px solid #b91c1c;border-radius:8px">
               <label style="font-weight:900"><input class="special-toggle" type="checkbox" ${first.specialActive?'checked':''}> SPECIAL</label>
-              <div class="special-fields" style="display:${first.specialActive?'grid':'none'};grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:7px">
+              <div class="special-fields" style="display:${first.specialActive?'grid':'none'};grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:7px">${spMode(first)}
                 <input class="special-code" placeholder="Code" value="${safe(first.specialCode||'')}">
                 <input class="special-quantity" type="number" min="0" placeholder="Aantal" value="${safe(String(first.specialQuantity||''))}">
                 <input class="special-price" type="number" min="0" step="0.01" placeholder="Prijs CG" value="${safe(String(first.specialPrice||''))}">
-                <label style="font-weight:700">SPECIAL EACH<input class="special-each-price" type="number" min="0" step="0.01" placeholder="Prijs EACH" value="${safe(String(first.specialEachPrice??''))}"></label>
+                <label style="font-weight:700">SPECIAL EACH<input class="special-each-price" type="number" min="0" step="0.01" placeholder="Prijs EACH" value="${safe(String(first.specialEachPrice??''))}"></label><label style="font-weight:700">SPECIAL P12<input class="special-p12-price" type="number" min="0" step="0.01" placeholder="Prijs P12" value="${safe(String(first.specialP12Price??''))}"></label>
                 <label style="font-weight:700">SPECIAL CRT<input class="special-crt-price" type="number" min="0" step="0.01" placeholder="Prijs CRT" value="${safe(String(first.specialCrtPrice??''))}"></label>
               </div>
               <button type="button" class="special-save btn light" style="margin-top:6px">SPECIAL opslaan</button>
@@ -4243,11 +4268,11 @@ function render(){
             <h2>${safe(productDisplayName(p))}</h2>${String(p.category||'').trim().toUpperCase()!=='MQS'&&weightText(p)?`<div class="product-weight">${safe(weightText(p))}</div>`:''}
             <div class="meta">${normalizedCodes(p).each?`EACH Code: ${safe(normalizedCodes(p).each)}<br>`:''}${normalizedCodes(p).p12?`P12 Code: ${safe(normalizedCodes(p).p12)}<br>`:''}${normalizedCodes(p).pack?`P${normalizedPrices(p).unitsPerPack||''} Code: ${safe(normalizedCodes(p).pack)}<br>`:''}${normalizedCodes(p).crt?`CRT Code: ${safe(normalizedCodes(p).crt)}<br>`:''}${nearestExpiryDate(p)?`<div class="exp-line"><strong>EXP:</strong> ${safe(formatDate(nearestExpiryDate(p)))}</div>`:''}
             ${String(p.notes||'').trim()?`<div class="catalog-note"><strong>Notitie:</strong> ${safe(String(p.notes).trim())}</div>`:''}
-            ${p.specialActive?`<div class="special-tablet-info"><strong>SPECIAL</strong><div>EACH: CG ${safe(String(p.specialEachPrice||p.specialPrice||'—'))} · CRT: CG ${safe(String(p.specialCrtPrice||'—'))}</div></div>`:''}
-            ${productPriceHtml(p)}
+
+            ${spInfo(p)}${spOnly(p)?'':productPriceHtml(p)}
             <div class="catalog-order-controls">
-              <select class="catalog-order-unit" data-product="${p.id}">${options}</select>
-              ${p.specialActive?`<select class="catalog-order-special" data-product="${p.id}" aria-label="Prijskeuze"><option value="normal">NORMAAL</option><option value="special" ${current.special?'selected':''}>SPECIAL</option></select>`:''}
+              <select class="catalog-order-unit" data-product="${p.id}">${spOptions(p,current,options)}</select>
+
               <input class="catalog-order-qty" data-product="${p.id}" type="number" min="0" step="1" placeholder="Aantal" value="${current.qty||''}">
             </div>
             <div class="product-admin-actions">
@@ -4265,9 +4290,7 @@ function render(){
         if([...unit.options].some(o=>o.value===current.unitType))unit.value=current.unitType;
         else if(unit.options.length)unit.value=unit.options[0].value;
 
-        const specialChoice=card.querySelector('.catalog-order-special');
-         const sync=()=>setCatalogCartItem(p.id,unit.value,qty.value,specialChoice?.value==='special');
-         if(specialChoice)specialChoice.onchange=sync;
+        const sync=()=>setCatalogCartItem(p.id,unit.value,qty.value);
         unit.addEventListener('focus',clearCatalogSearchForNextProduct);
         qty.addEventListener('focus',clearCatalogSearchForNextProduct);
         unit.onchange=sync;
@@ -4284,12 +4307,15 @@ function render(){
         specialToggle.onchange=()=>{card.querySelector('.special-fields').style.display=specialToggle.checked?'grid':'none';};
         card.querySelector('.special-save').onclick=async()=>{
           const btn=card.querySelector('.special-save');btn.disabled=true;
-          const data={specialActive:specialToggle.checked,
+          if(currentRole!=='owner')return;
+    const data={specialOnly:card.querySelector('.sp-mode').value==='only',specialActive:specialToggle.checked,
             specialCode:card.querySelector('.special-code').value.trim(),
             specialQuantity:card.querySelector('.special-quantity').value.trim(),
             specialPrice:card.querySelector('.special-price').value.trim(),
-             specialEachPrice:card.querySelector('.special-each-price').value.trim(),
+             specialEachPrice:card.querySelector('.special-each-price').value.trim(),specialP12Price:card.querySelector('.special-p12-price').value.trim(),
              specialCrtPrice:card.querySelector('.special-crt-price').value.trim()};
+    if(spOnly(data)&&!spPrices(data).length){btn.disabled=false;alert('Vul minimaal één SPECIAL-prijs boven 0 in.');return;}
+
           try{
             await setDoc(doc(db,'catalogProducts',p.id),data,{merge:true});
             Object.assign(p,data);btn.textContent='Opgeslagen ✓';
@@ -4344,14 +4370,17 @@ function addSpecialAdminBox(row,p){
  if(currentRole!=='owner'||!p)return;
  const box=document.createElement('div');box.className='special-admin-box';
  box.innerHTML=`<label><input type="checkbox" class="special-active" ${p.specialActive?'checked':''}> SPECIAL</label>
- <div class="special-price-fields" style="display:${p.specialActive?'grid':'none'};grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px">
- <label>EACH speciale prijs (CG)<input class="special-each" type="number" min="0" step="0.01" value="${safe(String(p.specialEachPrice??''))}"></label>
+ <div class="special-price-fields" style="display:${p.specialActive?'grid':'none'};grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px">${spMode(p)}
+ <label>EACH speciale prijs (CG)<input class="special-each" type="number" min="0" step="0.01" value="${safe(String(p.specialEachPrice??''))}"></label><label>P12 speciale prijs (CG)<input class="special-p12" type="number" min="0" step="0.01" value="${safe(String(p.specialP12Price??''))}"></label>
  <label>CRT speciale prijs (CG)<input class="special-crt" type="number" min="0" step="0.01" value="${safe(String(p.specialCrtPrice??''))}"></label></div>
  <button type="button" class="btn light special-admin-save" style="margin-top:8px">SPECIAL opslaan</button><span class="special-admin-status" style="margin-left:8px"></span>`;
  box.querySelector('.special-active').onchange=e=>box.querySelector('.special-price-fields').style.display=e.target.checked?'grid':'none';
  box.querySelector('.special-admin-save').onclick=async()=>{
   const btn=box.querySelector('.special-admin-save'),status=box.querySelector('.special-admin-status');
-  const data={specialActive:box.querySelector('.special-active').checked,specialEachPrice:box.querySelector('.special-each').value.trim(),specialCrtPrice:box.querySelector('.special-crt').value.trim()};
+  if(currentRole!=='owner')return;
+    const data={specialOnly:box.querySelector('.sp-mode').value==='only',specialActive:box.querySelector('.special-active').checked,specialEachPrice:box.querySelector('.special-each').value.trim(),specialP12Price:box.querySelector('.special-p12').value.trim(),specialCrtPrice:box.querySelector('.special-crt').value.trim()};
+    if(spOnly(data)&&!spPrices(data).length){btn.disabled=false;alert('Vul minimaal één SPECIAL-prijs boven 0 in.');return;}
+
   btn.disabled=true;
   try{await setDoc(doc(db,'catalogProducts',p.id),data,{merge:true});Object.assign(p,data);status.textContent='Opgeslagen ✓';status.style.color='#15803d';}
   catch(e){status.textContent='Opslaan mislukt: '+e.message;status.style.color='#b91c1c';}
@@ -4561,11 +4590,14 @@ function showSpecialInProductEditor(p){
   }
   if(!p){box.style.display='none';return;}
   box.style.display='block';
-  box.innerHTML=`<h3 style="margin:0 0 9px">SPECIAL prijzen</h3><label><input type="checkbox" id="editSpecialActive" ${p.specialActive?'checked':''}> SPECIAL inschakelen</label><div id="editSpecialFields" style="display:${p.specialActive?'grid':'none'};grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px"><label>SPECIAL EACH (CG)<input type="number" min="0" step="0.01" id="editSpecialEach" value="${safe(String(p.specialEachPrice??''))}"></label><label>SPECIAL CRT (CG)<input type="number" min="0" step="0.01" id="editSpecialCrt" value="${safe(String(p.specialCrtPrice??''))}"></label><label>Aantal EACH per CRT<input type="number" min="1" step="1" id="editSpecialCarton" value="${safe(String(p.unitsPerCarton??''))}"></label></div><button type="button" class="btn light" id="editSpecialSave" style="margin-top:10px">SPECIAL opslaan</button><span id="editSpecialStatus" style="margin-left:8px"></span>`;
+  box.innerHTML=`<h3 style="margin:0 0 9px">SPECIAL prijzen</h3><label><input type="checkbox" id="editSpecialActive" ${p.specialActive?'checked':''}> SPECIAL inschakelen</label><div id="editSpecialFields" style="display:${p.specialActive?'grid':'none'};grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px">${spMode(p)}<label>SPECIAL EACH (CG)<input type="number" min="0" step="0.01" id="editSpecialEach" value="${safe(String(p.specialEachPrice??''))}"></label><label>SPECIAL P12 (CG)<input type="number" min="0" step="0.01" id="editSpecialP12" value="${safe(String(p.specialP12Price??''))}"></label><label>SPECIAL CRT (CG)<input type="number" min="0" step="0.01" id="editSpecialCrt" value="${safe(String(p.specialCrtPrice??''))}"></label><label>Aantal EACH per CRT<input type="number" min="1" step="1" id="editSpecialCarton" value="${safe(String(p.unitsPerCarton??''))}"></label></div><button type="button" class="btn light" id="editSpecialSave" style="margin-top:10px">SPECIAL opslaan</button><span id="editSpecialStatus" style="margin-left:8px"></span>`;
   document.getElementById('editSpecialActive').onchange=e=>document.getElementById('editSpecialFields').style.display=e.target.checked?'grid':'none';
   document.getElementById('editSpecialSave').onclick=async()=>{
     const btn=document.getElementById('editSpecialSave');const status=document.getElementById('editSpecialStatus');
-    const data={specialActive:document.getElementById('editSpecialActive').checked,specialEachPrice:document.getElementById('editSpecialEach').value.trim(),specialCrtPrice:document.getElementById('editSpecialCrt').value.trim(),unitsPerCarton:Number(document.getElementById('editSpecialCarton').value||0)};
+    if(currentRole!=='owner')return;
+    const data={specialOnly:box.querySelector('.sp-mode').value==='only',specialActive:document.getElementById('editSpecialActive').checked,specialEachPrice:document.getElementById('editSpecialEach').value.trim(),specialP12Price:document.getElementById('editSpecialP12').value.trim(),specialCrtPrice:document.getElementById('editSpecialCrt').value.trim(),unitsPerCarton:Number(document.getElementById('editSpecialCarton').value||0)};
+    if(spOnly(data)&&!spPrices(data).length){btn.disabled=false;alert('Vul minimaal één SPECIAL-prijs boven 0 in.');return;}
+
     btn.disabled=true;
     try{await setDoc(doc(db,'catalogProducts',p.id),data,{merge:true});Object.assign(p,data);status.textContent='Opgeslagen ✓';status.style.color='green';}
     catch(err){status.textContent='Opslaan mislukt: '+err.message;status.style.color='red';}

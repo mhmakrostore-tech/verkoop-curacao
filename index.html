@@ -726,6 +726,22 @@ function storedOrderLabel(s){
   return base+(credit?' + CREDIT':'');
 }
 
+
+function spPrices(p){
+ if(!p.specialActive)return [];
+ return [['each',p.specialEachPrice],['p12',p.specialP12Price],['crt',p.specialCrtPrice]].map(([u,v])=>[u,Number(v)]).filter(([u,n])=>Number.isFinite(n)&&n>0);
+}
+function spOnly(p){return !!p.specialActive&&p.specialOnly===true}
+function spOptions(p,current,normal){
+ if(!p.specialActive)return normal;
+ const specials=spPrices(p).map(([u,v])=>`<option value="special-${u}" ${current.unitType==='special-'+u?'selected':''}>${u.toUpperCase()} SPECIAL · CG ${v.toFixed(2)}</option>`).join('');
+ return (spOnly(p)?'':normal)+specials;
+}
+function spInfo(p){
+ if(!p.specialActive)return '';
+ return '<div style="font-weight:bold;color:#b91c1c;padding:5px 0">'+(spOnly(p)?'ALLEEN SPECIAL':'SPECIAL')+'<br>'+spPrices(p).map(([u,n])=>u.toUpperCase()+' CG '+n.toFixed(2)).join(' · ')+'</div>';
+}
+
 function catalogCartItems(){
   // Synchroniseer alle zichtbare aantallen eerst met de winkelmand.
   // Dit is extra belangrijk bij MQS, omdat meerdere MQS-formaten in één kaart staan.
@@ -743,10 +759,18 @@ function catalogCartItems(){
     const product=products.find(p=>p.id===productId);
     if(!product)return null;
     if(String(product.category||'').trim().toUpperCase()==='MQS'&&(product.available===false||!mqsHasValues(product)))return null;
-    const unitType=item.unitType||'each';
+    const choice=item.unitType||'each';
+    const unitType=choice.replace(/^special-/,'');
+    const special=!!product.specialActive&&(choice.startsWith('special-')||spOnly(product));
     const qty=Number(item.qty||0);
-    const price=productPriceForUnit(product,unitType);
+    const offer=spPrices(product).find(([u])=>u===unitType);
+    if(special&&!offer){
+      alert('Prijs gewijzigd voor '+productDisplayName(product)+'. Kies de eenheid opnieuw.');
+      throw new Error('SPECIAL niet beschikbaar');
+    }
+    const price=special?offer[1]:productPriceForUnit(product,unitType);
     return {
+      ...(special?{isSpecial:true}:{}),
       productId,
       productCode:codeForUnit(product,unitType),
       name:productDisplayName(product),
@@ -971,7 +995,7 @@ function editSavedOrder(id){
   const creditOpt=document.getElementById('catalogCreditOption'); if(creditOpt)creditOpt.checked=editCredit;
   catalogCart={};
   (sale.items||[]).forEach(item=>{
-    if(item.productId)catalogCart[item.productId]={unitType:item.unitType||'each',qty:Number(item.qty||0)};
+    if(item.productId)catalogCart[item.productId]={unitType:(item.isSpecial?'special-':'')+(item.unitType||'each'),qty:Number(item.qty||0)};
   });
   document.querySelector('[data-tab="catalog"]').click();
   render();
@@ -4153,20 +4177,20 @@ function render(){
               <div class="mqs-variant-head">
                 <span>${safe(mqsVariantLabel(p))}</span>${p.available===false?'<span style="color:#b91c1c">Uitverkocht</span>':''}
               </div>
-              <div class="price-lines">
+              ${spInfo(p)}${spOnly(p)?'':`<div class="price-lines">
                 ${price>0?`<div class="price-line"><span class="price-label">${mqsVariantLabel(p).toUpperCase()}</span><strong>CG ${price.toFixed(2)}</strong></div>`:''}
                 ${crtPrice>0?`<div class="price-line"><span class="price-label">CRT</span><strong>CG ${crtPrice.toFixed(2)}</strong></div>`:''}
               </div>
-              <div class="mqs-variant-meta">
+              `}<div class="mqs-variant-meta">
                 ${(code||hasCrtCount)?`<div>${code?`${mqsVariantLabel(p).toUpperCase()} Code: ${safe(code)}`:''}${code&&hasCrtCount?' &nbsp;|&nbsp; ':''}${hasCrtCount?`Aantal CRT: ${crt}`:''}</div>`:''}
                 ${crtCode?`<div>CRT Code: ${safe(crtCode)}</div>`:''}
                 ${nearestExpiryDate(p)?`<div class="exp-line"><strong>EXP:</strong> ${safe(formatDate(nearestExpiryDate(p)))}</div>`:''}
               </div>
               <div class="mqs-order-row" style="grid-template-columns:110px 1fr 90px">
-                <select class="mqs-order-unit" ${p.available===false?'disabled':''} data-product="${p.id}">
+                <select class="mqs-order-unit" ${p.available===false?'disabled':''} data-product="${p.id}">${spOptions(p,current,`
                   <option value="each"${current.unitType!=='crt'?' selected':''}>${mqsVariantLabel(p).toUpperCase()}</option>
                   ${crtPrice>0?`<option value="crt"${current.unitType==='crt'?' selected':''}>CRT</option>`:''}
-                </select>
+                `)}</select>
                 <span>Aantal</span>
                 <input class="mqs-order-qty" ${p.available===false?'disabled':''} data-product="${p.id}" type="number" min="0" step="1" placeholder="0" value="${current.qty||''}">
               </div>
@@ -4236,9 +4260,9 @@ function render(){
             <h2>${safe(productDisplayName(p))}</h2>
             <div class="meta">${normalizedCodes(p).each?`${String(p.category||'').trim().toUpperCase()==='MQS'?'MQS':'EACH'} Code: ${safe(normalizedCodes(p).each)}<br>`:''}${normalizedCodes(p).p12?`P12 Code: ${safe(normalizedCodes(p).p12)}<br>`:''}${normalizedCodes(p).pack?`P${normalizedPrices(p).unitsPerPack||''} Code: ${safe(normalizedCodes(p).pack)}<br>`:''}${normalizedCodes(p).crt?`CRT Code: ${safe(normalizedCodes(p).crt)}<br>`:''}${nearestExpiryDate(p)?`<div class="exp-line"><strong>EXP:</strong> ${safe(formatDate(nearestExpiryDate(p)))}</div>`:''}
             ${String(p.notes||'').trim()?`<div class="catalog-note"><strong>Notitie:</strong> ${safe(String(p.notes).trim())}</div>`:''}
-            ${productPriceHtml(p)}
+            ${spInfo(p)}${spOnly(p)?'':productPriceHtml(p)}
             <div class="catalog-order-controls">
-              <select class="catalog-order-unit" data-product="${p.id}">${options}</select>
+              <select class="catalog-order-unit" data-product="${p.id}">${spOptions(p,current,options)}</select>
               <input class="catalog-order-qty" data-product="${p.id}" type="number" min="0" step="1" placeholder="Aantal" value="${current.qty||''}">
             </div>
             <div class="product-admin-actions">
