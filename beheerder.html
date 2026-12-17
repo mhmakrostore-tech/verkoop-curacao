@@ -94,7 +94,7 @@ window.addEventListener('unhandledrejection',function(e){
 <section id="login" class="login hidden"><div class="login-card"><h1>Verkoop Curaçao</h1><p>Log in met het toegewezen account.</p><label>E-mailadres</label><input id="loginEmail" type="email" autocomplete="username" placeholder="naam@curacao.com"><label>Wachtwoord</label><input id="loginPassword" type="password" autocomplete="current-password" placeholder="Wachtwoord"><button id="loginBtn" class="btn primary" type="button" style="margin-top:14px;width:100%">Inloggen</button><div id="loginMsg" class="message"></div></div></section>
 <div id="app" class="hidden">
 <header class="top"><div><h1>Verkoop Curaçao</h1><small id="email"></small></div><button id="logoutBtn" class="btn ghost">Uitloggen</button></header>
-<nav class="tabs"><button data-tab="catalog" class="active">Catalogus</button><button data-tab="add">Product toevoegen</button><button data-tab="credit">CREDIT</button><button data-tab="customers">Klanten & historie</button><button data-tab="cpHistory">Klant Historie</button><button data-tab="discountReturns">Kortingen, Retouren & Korte Datum</button><button data-tab="pick">ORDER PICK <span id="pickTabBadge" class="pick-unread hidden">0</span></button><button id="crTab" class="hidden" data-tab="crView">Credit / Kambio</button></nav>
+<nav class="tabs"><button data-tab="catalog" class="active">Catalogus</button><button data-tab="add">Product toevoegen</button><button data-tab="credit">CREDIT / KAMBIO maken</button><button data-tab="customers">Klanten & historie</button><button data-tab="cpHistory">Klant Historie</button><button data-tab="discountReturns">Kortingen, Retouren & Korte Datum</button><button data-tab="pick">ORDER PICK <span id="pickTabBadge" class="pick-unread hidden">0</span></button><button id="crTab" class="hidden" data-tab="crView">Overzicht Credit / Kambio</button></nav>
 <main>
 <button id="spNotice" hidden style="width:100%;text-align:left;background:#fff0ec;border:2px solid #ae221a;color:#921816;font-weight:bold;border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer"></button>
 <button id="crBanner" hidden style="background:#a51e19;color:white;width:100%;border:0;border-radius:9px;padding:14px;font-weight:800;cursor:pointer;margin-bottom:12px"></button>
@@ -422,7 +422,8 @@ window.addEventListener('unhandledrejection',function(e){
 
 <section id="credit" class="tab">
   <div class="panel">
-    <h2>CREDIT – teruggenomen producten</h2>
+    <h2>CREDIT / KAMBIO versturen</h2>
+    <label for="returnMode">Soort bon</label><select id="returnMode" style="max-width:320px"><option value="CREDIT">CREDIT</option><option value="KAMBIO">KAMBIO</option></select>
     <p class="meta">Geen prijzen. Kies een product uit de Catalogus of typ zelf een product dat niet in de Catalogus staat.</p>
     <div class="sales-grid">
       <div><label>Klantnaam</label><input id="creditCustomerName" placeholder="Naam klant" list="customerSuggestions" autocomplete="off"></div>
@@ -432,7 +433,7 @@ window.addEventListener('unhandledrejection',function(e){
     <div id="creditItems" class="sale-items"></div>
     <button id="addCreditItemBtn" class="btn light" type="button" style="margin-top:12px">Product toevoegen</button>
     <div class="button-row" style="margin-top:14px">
-      <button id="saveCreditBtn" class="btn primary" type="button">CREDIT opslaan</button>
+      <button id="saveCreditBtn" class="btn primary" type="button">CREDIT versturen</button>
       <button id="clearCreditBtn" class="btn light" type="button">Leegmaken</button>
     </div>
     <div id="creditMessage" class="message"></div>
@@ -689,7 +690,7 @@ window.addEventListener('unhandledrejection',function(e){
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signOut,signInWithEmailAndPassword} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js';
-import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
+import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocsFromServer,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
 
 const firebaseConfig={apiKey:"AIzaSyAzN8MArYYQhIdhKkZwAI0EiBZla57l-Jg",authDomain:"verkoop-curacao.firebaseapp.com",projectId:"verkoop-curacao",storageBucket:"verkoop-curacao.firebasestorage.app",messagingSenderId:"469707957925",appId:"1:469707957925:web:ab89dc2f2f04ea61188f4c"};
 const OWNER='makro@maxiwholesale.com',ADMIN_EMAILS=[OWNER,'mh.makrostore@gmail.com'],SALES_EMAIL='order@curacao.com',appFirebase=initializeApp(firebaseConfig),auth=getAuth(appFirebase),db=getFirestore(appFirebase),$=id=>document.getElementById(id);
@@ -793,14 +794,14 @@ function clearCatalogOrder(){
   msg($('catalogOrderMessage'),'Winkelmand is leeggemaakt.');
 }
 function orderNumber(){
-  const now=new Date();
-  return `VC-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+  const year=pickYear();
+  return pickLabel(year,pickMax(sales,year)+1);
 }
 function buildOrderPreview(){
   const items=catalogCartItems();
   if(!items.length){$('orderPreview').classList.add('hidden');$('orderPreview').innerHTML='';return;}
   const customer=$('catalogCustomerName').value.trim()||'Klant';
-  const number=editingSaleId?`BESTELLING-${editingSaleId.slice(0,6).toUpperCase()}`:orderNumber();
+  const number=editingSaleId?(sales.find(s=>s.id===editingSaleId)?.pickOrderNumber||sales.find(s=>s.id===editingSaleId)?.orderNumber||'—'):orderNumber();
   const date=new Date().toLocaleDateString('nl-NL',{day:'numeric',month:'short',year:'numeric'});
   const rows=items.map(item=>{
     const product=products.find(p=>p.id===item.productId);
@@ -872,27 +873,9 @@ async function saveCatalogOrder(){
       await setDoc(doc(db,'sales',editingSaleId),data,{merge:true});
       msg($('catalogOrderMessage'),'Bestelling aangepast.');
     }else{
-      // Allocate a single shared sequential number atomically across all devices.
-      // The preview number is provisional; the saved number is authoritative.
-      const yy=String(new Date().getFullYear()).slice(-2);
-      const existing=await getDocs(collection(db,'sales'));
-      let highest=0;
-      existing.forEach(snapshot=>{
-        const order=snapshot.data();
-        for(const value of [order.pickOrderNumber,order.orderNumber]){
-          const match=String(value||'').match(new RegExp('^'+yy+'-(\\d+)$'));
-          if(match)highest=Math.max(highest,Number(match[1]));
-        }
-      });
-      const counterRef=doc(db,'orderNumberCounters',yy);
-      const allocated=await runTransaction(db,async transaction=>{
-        const snapshot=await transaction.get(counterRef);
-        const next=Math.max(highest,Number(snapshot.exists()?snapshot.data().lastNumber:0)||0)+1;
-        transaction.set(counterRef,{lastNumber:next,year:yy,updatedAt:serverTimestamp()});
-        return `${yy}-${String(next).padStart(2,'0')}`;
-      });
-      await addDoc(collection(db,'sales'),{...data,orderNumber:allocated,pickOrderNumber:allocated,createdAt:serverTimestamp()});
-      msg($('catalogOrderMessage'),'Bestelling opgeslagen.');
+      const allocated=await saveNumberedSale({...data,createdAt:serverTimestamp()});
+      msg($('catalogOrderMessage'),'Bestelling opgeslagen. Bon '+allocated);
+
     }
     rememberCustomerName(customerName);
     clearCatalogOrder();
@@ -2742,7 +2725,7 @@ function applyRoleUI(){
   document.body.classList.toggle('tablet-mode',isSales);
 
   document.querySelectorAll('.tabs button').forEach(btn=>{
-    const adminTabs=['catalog','add','customers','cpHistory','pick','discountReturns','crView'];
+    const adminTabs=['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit'];
     const salesTabs=['catalog','credit','cpHistory'];
     const keep=(isSales?salesTabs:adminTabs).includes(btn.dataset.tab);
     btn.classList.toggle('hidden',!keep);
@@ -3468,6 +3451,8 @@ function addCreditItem(data={}){
 }
 
 function clearCreditForm(){
+  $('returnMode').value='CREDIT';
+  $('saveCreditBtn').textContent='CREDIT versturen';
   if($('creditCustomerName'))$('creditCustomerName').value='';
   if($('creditNote'))$('creditNote').value='';
   if($('creditItems'))$('creditItems').innerHTML='';
@@ -3480,24 +3465,62 @@ function getCreditItems(){
     const unit=String(row.querySelector('.credit-unit')?.value||'EACH').trim().toUpperCase();
     const qty=Number(row.querySelector('.credit-qty')?.value||0);
     const found=findCreditProduct(name);
-    return {name,qty,unitType:unit.toLowerCase(),unitLabel:unit,productId:found?.id||'',productCode:found?productCodeForUnit(found,unit.toLowerCase()):'',price:0};
+    return {name:found?productDisplayName(found):name,qty,unitType:unit.toLowerCase(),unitLabel:unit,productId:found?.id||'',productCode:found?codeForUnit(found,unit.toLowerCase()):'',price:0};
   }).filter(i=>i.name&&i.qty>0);
 }
 
+function pickYear(date=new Date()){
+  return new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'America/Curacao'}).format(date);
+}
+const pickHigh=new Map();
+function pickMax(rows,year){
+  let max=pickHigh.get(year)||0;
+  for(const s of rows)for(const value of [s.pickOrderNumber,s.orderNumber]){
+    const m=/^(\d{2})-(\d+)$/.exec(String(value||'').trim());
+    if(m&&m[1]===year.slice(-2)&&Number.isSafeInteger(+m[2]))max=Math.max(max,+m[2]);
+  }
+  return max;
+}
+function pickLabel(year,n){return year.slice(-2)+'-'+String(n).padStart(2,'0')}
+async function saveNumberedSale(data){
+  const year=pickYear(),prefix=year.slice(-2)+'-';
+  if(!pickHigh.has(year)){
+    const snapshot=await getDocsFromServer(query(collection(db,'sales'),where('pickOrderNumber','>=',prefix),where('pickOrderNumber','<',prefix+':')));
+    pickHigh.set(year,pickMax(snapshot.docs.map(d=>d.data()),year));
+  }
+  const result=await runTransaction(db,async tx=>{
+    let n=pickMax(sales,year);
+    for(;;){
+      const number=pickLabel(year,++n);
+      const ref=doc(db,'sales','pick-'+year+'-'+n);
+      if((await tx.get(ref)).exists())continue;
+      tx.set(ref,{...data,orderNumber:number,pickOrderNumber:number});
+      return n;
+    }
+  });
+  pickHigh.set(year,Math.max(result,pickHigh.get(year)||0));
+  return pickLabel(year,result);
+}
+$('returnMode').onchange=()=>{$('saveCreditBtn').textContent=$('returnMode').value+' versturen';$('creditMessage').textContent='';};
 async function saveCredit(){
-  if(currentRole!=='sales')return;
+  const btn=$('saveCreditBtn');
+  if(!['owner','sales'].includes(currentRole)||btn.disabled)return;
+  const mode=$('returnMode').value==='KAMBIO'?'KAMBIO':'CREDIT';
   const customerName=cleanCustomerName($('creditCustomerName')?.value||'');
   const items=getCreditItems();
   if(!customerName)return msg($('creditMessage'),'Vul klantnaam in.',true);
   if(!items.length)return msg($('creditMessage'),'Voeg minstens één product en aantal toe.',true);
+  const note=String($('creditNote').value||'').trim();
+  btn.disabled=true;
+  $('credit').inert=true;
   try{
     await ensureCustomerExists(customerName);
-    await addDoc(collection(db,'sales'),{
+    const number=await saveNumberedSale({
       recordType:'credit',
       isCredit:true,
       customerName,
-      orderType:'CREDIT',
-      note:String($('creditNote')?.value||'').trim(),
+      orderType:mode,
+      note,
       items,
       total:0,
       pickRead:false,
@@ -3506,9 +3529,10 @@ async function saveCredit(){
       createdAt:serverTimestamp(),
       updatedAt:serverTimestamp()
     });
-    msg($('creditMessage'),'CREDIT opgeslagen en toegevoegd aan de verkoophistorie van de klant.');
+    msg($('creditMessage'),mode+' '+number+' verstuurd naar Order Pick.');
     clearCreditForm();
-  }catch(e){msg($('creditMessage'),'CREDIT opslaan mislukt: '+e.message,true);}
+  }catch(e){msg($('creditMessage'),mode+' versturen mislukt: '+e.message,true);}
+  finally{btn.disabled=false;$('credit').inert=false;}
 }
 
 async function saveSale(){
@@ -3520,7 +3544,7 @@ async function saveSale(){
   const total=items.reduce((s,x)=>s+x.qty*x.price,0);
   try{
     await ensureCustomerExists(customerName);
-    await addDoc(collection(db,'sales'),{
+    await saveNumberedSale({
       customerName,
       orderType:selectedType,
       creditOption:!!document.getElementById('saleCreditOption')?.checked,
@@ -4881,7 +4905,7 @@ if($('cpHistorySearch'))$('cpHistorySearch').oninput=renderCounterpointHistory;
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   if(currentRole==='sales'&&!['catalog','credit','cpHistory'].includes(b.dataset.tab))return;
-  if(currentRole==='owner'&&!['catalog','add','customers','cpHistory','pick','discountReturns','crView'].includes(b.dataset.tab))return;
+  if(currentRole==='owner'&&!['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit'].includes(b.dataset.tab))return;
   if(currentRole==='pick'&&b.dataset.tab!=='pick')return;
   if(b.dataset.tab!=='add'){stopScanner();stopMakroScanner();stopWarehouseScanner();stopToppersScanner();}
   if(b.dataset.tab!=='catalog')stopCatalogScanner();
