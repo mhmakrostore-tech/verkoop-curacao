@@ -94,10 +94,19 @@ window.addEventListener('unhandledrejection',function(e){
 <section id="login" class="login hidden"><div class="login-card"><h1>Verkoop Curaçao</h1><p>Log in met het toegewezen account.</p><label>E-mailadres</label><input id="loginEmail" type="email" autocomplete="username" placeholder="naam@curacao.com"><label>Wachtwoord</label><input id="loginPassword" type="password" autocomplete="current-password" placeholder="Wachtwoord"><button id="loginBtn" class="btn primary" type="button" style="margin-top:14px;width:100%">Inloggen</button><div id="loginMsg" class="message"></div></div></section>
 <div id="app" class="hidden">
 <header class="top"><div><h1>Verkoop Curaçao</h1><small id="email"></small></div><button id="logoutBtn" class="btn ghost">Uitloggen</button></header>
-<nav class="tabs"><button data-tab="catalog" class="active">Catalogus</button><button data-tab="add">Product toevoegen</button><button data-tab="credit">CREDIT / KAMBIO maken</button><button data-tab="customers">Klanten & historie</button><button data-tab="cpHistory">Klant Historie</button><button data-tab="pick">ORDER PICK <span id="pickTabBadge" class="pick-unread hidden">0</span></button><button id="crTab" class="hidden" data-tab="crView">Overzicht Credit / Kambio</button></nav>
+<nav class="tabs"><button data-tab="catalog" class="active">Catalogus</button><button data-tab="add">Product toevoegen</button><button data-tab="credit">CREDIT / KAMBIO maken</button><button data-tab="customers">Klanten & historie</button><button data-tab="cpHistory">Klant Historie</button><button data-tab="pick">ORDER PICK <span id="pickTabBadge" class="pick-unread hidden">0</span></button><button id="crTab" class="hidden" data-tab="crView">Overzicht Credit / Kambio</button><button class="hidden" data-tab="tpDiscount">TOPPERS 5%</button></nav>
 <main>
 <button id="spNotice" hidden style="width:100%;text-align:left;background:#fff0ec;border:2px solid #ae221a;color:#921816;font-weight:bold;border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer"></button>
 <button id="crBanner" hidden style="background:#a51e19;color:white;width:100%;border:0;border-radius:9px;padding:14px;font-weight:800;cursor:pointer;margin-bottom:12px"></button>
+<section class="tab" id="tpDiscount"><div class="panel">
+<h2>TOPPERS · 5% korting</h2>
+<p>Kies een klant of typ de volledige bedrijfsnaam zoals die op de bestelling staat. Alleen de pakbon met TOPPERS krijgt de code TOPPERS-5. De prijzen blijven gelijk.</p>
+<form id="tpForm" style="display:flex;align-items:end;gap:10px;flex-wrap:wrap">
+<label style="flex:1;min-width:220px">Bedrijfsnaam<input id="tpName" list="customerSuggestions" required maxlength="180" autocomplete="off" placeholder="Zoek of typ een bedrijf"></label>
+<button type="submit" class="btn primary">Toevoegen</button></form>
+<p id="tpStatus" role="status"></p><h3 id="tpCount">Bedrijven met 5% korting</h3>
+<input type="search" id="tpSearch" placeholder="Zoek in de kortingslijst" aria-label="Zoek in kortingslijst">
+<div id="tpList"></div></div></section>
 <section id="crView" class="tab"><div class="panel"><h2>Credit / Kambio</h2><label style="display:block;max-width:520px;margin-bottom:14px">Overzicht<select id="crScope"><option value="firm">Per bedrijf</option><option value="all">Per product – alle bedrijven</option></select></label><label id="crSearchCompany" style="display:block;max-width:520px;margin-bottom:16px">Zoek op bedrijfsnaam<input id="crClient" type="search" list="crCompanies" placeholder="Typ een bedrijfsnaam of kies uit de lijst" autocomplete="off"></label><datalist id="crCompanies"></datalist><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end"><label>Jaar<select id="crYear"></select></label><label>Maand<select id="crMonth"></select></label><label>Soort bon<select id="crKind"><option value="">Credit en Kambio</option><option value="Kambio">Alleen Kambio</option><option value="Credit">Alleen Credit</option></select></label><label>Product<input id="crProduct" type="search" placeholder="Code of naam"></label><button class="btn" id="crPrint">Print overzicht</button></div><div id="crResults" aria-live="polite"></div></div></section>
 <section id="catalog" class="tab active">
 
@@ -690,7 +699,7 @@ window.addEventListener('unhandledrejection',function(e){
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signOut,signInWithEmailAndPassword} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js';
-import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocsFromServer,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
+import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocFromServer,getDocsFromServer,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
 
 const firebaseConfig={apiKey:"AIzaSyAzN8MArYYQhIdhKkZwAI0EiBZla57l-Jg",authDomain:"verkoop-curacao.firebaseapp.com",projectId:"verkoop-curacao",storageBucket:"verkoop-curacao.firebasestorage.app",messagingSenderId:"469707957925",appId:"1:469707957925:web:ab89dc2f2f04ea61188f4c"};
 const OWNER='makro@maxiwholesale.com',ADMIN_EMAILS=[OWNER,'mh.makrostore@gmail.com'],SALES_EMAIL='order@curacao.com',appFirebase=initializeApp(firebaseConfig),auth=getAuth(appFirebase),db=getFirestore(appFirebase),$=id=>document.getElementById(id);
@@ -2766,7 +2775,7 @@ function applyRoleUI(){
   document.body.classList.toggle('tablet-mode',isSales);
 
   document.querySelectorAll('.tabs button').forEach(btn=>{
-    const adminTabs=['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit'];
+    const adminTabs=['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit','tpDiscount'];
     const salesTabs=['catalog','credit','cpHistory'];
     const keep=(isSales?salesTabs:adminTabs).includes(btn.dataset.tab);
     btn.classList.toggle('hidden',!keep);
@@ -2969,10 +2978,77 @@ async function deleteOldPickOrder(id){
     msg($('pickMessage'),'Bestelling verwijderen mislukt: '+e.message,true);
   }
 }
+const tpClean=x=>String(x??'').trim().replace(/\s+/g,' ');
+const tpKey=x=>tpClean(x).normalize('NFC').toLowerCase();
+const tpRef=()=>doc(db,'adminSettings','toppersDiscount');
+async function tpMark(order,productsHere=[]){
+ if(order.isCredit||tpKey(order.recordType)==='credit'||tpKey(order.orderType)==='kambio')return '';
+ const frame=label=>'<div style="border:3px solid black;color:black;text-align:center;font:bold 16pt Arial;padding:5px;margin:7px 0;break-inside:avoid">'+label+'</div>';
+ const check=frame('KORTING HANDMATIG CONTROLEREN');
+ try{
+  const pending=new Set();let found=false,unknown=false;
+  for(const i of order.items||[]){
+   const p=productsHere.find(p=>p.id===i.productId);
+   const cat=tpKey(i.category||i.productCategory||p?.category);
+   if(cat==='toppers'){found=true;break}
+   if(!cat){if(i.productId)pending.add(i.productId);else unknown=true}
+  }
+  if(!found&&pending.size){
+   const categories=await Promise.all([...pending].map(async id=>tpKey((await getDoc(doc(db,'catalogProducts',id))).data()?.category)));
+   found=categories.includes('toppers');unknown=unknown||categories.includes('');
+  }
+  if(!found)return unknown?check:'';
+  const key=tpKey(order.customerName);
+  if(!key)return check;
+  const snap=await getDocFromServer(tpRef());
+  const names=snap.exists()?snap.data().names:[];
+  if(!Array.isArray(names))return check;
+  return names.some(n=>tpKey(n)===key)?frame('TOPPERS-5'):'';
+ }catch(e){return check}
+}
+let tpNames=[],tpStop=null;
+function tpDraw(){
+ const box=$('tpList');box.replaceChildren();
+ if(currentRole!=='owner')return;
+ $('tpCount').textContent='Bedrijven met 5% korting ('+tpNames.length+')';
+ const visible=tpNames.filter(n=>tpKey(n).includes(tpKey($('tpSearch').value)));
+ if(!visible.length)box.textContent=tpNames.length?'Geen bedrijven gevonden.':'Nog geen bedrijven toegevoegd.';
+ for(const name of visible){
+  const row=document.createElement('div'),btn=document.createElement('button');
+  row.style.cssText='display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ddd;padding:10px 0;font-weight:700';
+  row.textContent=name;btn.textContent='Verwijderen';btn.className='btn light';btn.type='button';
+  btn.onclick=()=>{if(confirm(name+' verwijderen uit de TOPPERS-kortingslijst?'))tpChange(name,false)};
+  row.append(btn);box.append(row);
+ }
+}
+function tpStart(){
+ if(tpStop)tpStop();tpStop=null;tpNames=[];
+ for(const k of ['tpName','tpSearch'])$(k).value='';
+ $('tpStatus').textContent='';$('tpList').replaceChildren();
+ if(currentRole!=='owner')return;
+ tpStop=onSnapshot(tpRef(),snap=>{
+  tpNames=[...(snap.data()?.names||[])].sort((a,b)=>a.localeCompare(b,'nl'));tpDraw();
+ },()=>{$('tpStatus').textContent='Kortingslijst laden mislukt. Controleer de toegang in Firebase.'});
+}
+async function tpChange(name,add){
+ if(!name||currentRole!=='owner')return;
+ try{
+  const result=await runTransaction(db,async tx=>{
+   const ref=tpRef(),snap=await tx.get(ref),names=snap.data()?.names||[];
+   if(names.some(n=>tpKey(n)===tpKey(name))===add)return false;
+   tx.set(ref,{names:add?[...names,name]:names.filter(n=>tpKey(n)!==tpKey(name))},{merge:true});return true;
+  });
+  $('tpStatus').textContent=name+(result?(add?' toegevoegd.':' verwijderd.'):(add?' staat al op de lijst.':' staat niet meer op de lijst.'));
+  if(add&&result){$('tpName').value='';$('tpSearch').value='';tpDraw()}
+ }catch(e){$('tpStatus').textContent='Niet opgeslagen. Controleer de verbinding en toegang.'}
+}
+$('tpSearch').oninput=tpDraw;
+$('tpForm').onsubmit=e=>{e.preventDefault();tpChange(tpClean($('tpName').value),true)};
 async function printPickOrder(id){
   const s=sales.find(x=>x.id===id);if(!s)return;
   const rows=(s.items||[]).map(i=>`<tr><td>${safe(i.name||'')}${i.isSpecial?' <strong style="color:#b91c1c">SPECIAL</strong>':''}</td><td>${safe(i.productCode||'')}</td><td>${safe(i.unitLabel||(i.unitType||'each').toUpperCase())}</td><td>${Number(i.qty||0)}</td></tr>`).join('');
-  $('pickPrintPreview').innerHTML=`<h1>ORDER PICK BON</h1><div style="margin:14px 0"><strong>Klant:</strong> ${safe(s.customerName||'Onbekende klant')}<br><strong>Datum:</strong> ${safe(pickOrderDate(s))}${s.orderType?`<br><strong>Bestelling:</strong> ${safe(storedOrderLabel(s))}`:''}</div><table class="order-table"><thead><tr><th>Product</th><th>Code</th><th>Eenheid</th><th>Aantal</th></tr></thead><tbody>${rows}</tbody></table>${s.note?`<div style="margin-top:14px"><strong>Notitie:</strong> ${safe(s.note)}</div>`:''}`;
+  const tpLabel=await tpMark(s,products);
+  $('pickPrintPreview').innerHTML=`<h1>ORDER PICK BON</h1>${tpLabel}<div style="margin:14px 0"><strong>Klant:</strong> ${safe(s.customerName||'Onbekende klant')}<br><strong>Datum:</strong> ${safe(pickOrderDate(s))}${s.orderType?`<br><strong>Bestelling:</strong> ${safe(storedOrderLabel(s))}`:''}</div><table class="order-table"><thead><tr><th>Product</th><th>Code</th><th>Eenheid</th><th>Aantal</th></tr></thead><tbody>${rows}</tbody></table>${s.note?`<div style="margin-top:14px"><strong>Notitie:</strong> ${safe(s.note)}</div>`:''}`;
   await markPickSeen(id);
   window.print();
 }
@@ -4946,7 +5022,7 @@ if($('cpHistorySearch'))$('cpHistorySearch').oninput=renderCounterpointHistory;
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   if(currentRole==='sales'&&!['catalog','credit','cpHistory'].includes(b.dataset.tab))return;
-  if(currentRole==='owner'&&!['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit'].includes(b.dataset.tab))return;
+  if(currentRole==='owner'&&!['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit','tpDiscount'].includes(b.dataset.tab))return;
   if(currentRole==='pick'&&b.dataset.tab!=='pick')return;
   if(b.dataset.tab!=='add'){stopScanner();stopMakroScanner();stopWarehouseScanner();stopToppersScanner();}
   if(b.dataset.tab!=='catalog')stopCatalogScanner();
@@ -5386,6 +5462,7 @@ $('saveBtn').onclick=async()=>{
 
 $('cancelBtn').onclick=reset;$('search').oninput=render;$('category').onchange=render;$('availability').onchange=render;
 onAuthStateChanged(auth,async u=>{
+  if(tpStop)tpStop();tpStop=null;tpNames=[];$('tpList').replaceChildren();
   $('spNotice').hidden=true;$('crBanner').hidden=true;$('crResults').textContent='';$('crCompanies').innerHTML='';$('crScope').value='firm';$('crKind').value='';$('crClient').value='';$('crProduct').value='';crState={rows:[],alerts:[],spAlerts:[]};
   $('loading').classList.add('hidden');
 
@@ -5417,6 +5494,7 @@ onAuthStateChanged(auth,async u=>{
   applyRoleUI();
 
   startCatalogListener();
+  tpStart();
   if(currentRole==='owner')startOwnerListeners();
 });
 

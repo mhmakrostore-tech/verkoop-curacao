@@ -11,7 +11,7 @@
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js';
-import {getFirestore,collection,doc,onSnapshot,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
+import {getFirestore,collection,doc,getDoc,getDocFromServer,onSnapshot,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
 const firebaseConfig={apiKey:"AIzaSyAzN8MArYYQhIdhKkZwAI0EiBZla57l-Jg",authDomain:"verkoop-curacao.firebaseapp.com",projectId:"verkoop-curacao",storageBucket:"verkoop-curacao.firebasestorage.app",messagingSenderId:"469707957925",appId:"1:469707957925:web:ab89dc2f2f04ea61188f4c"};
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app),$=id=>document.getElementById(id);let sales=[],initial=false,audioCtx=null;const openOrderIds=new Set();
 const safe=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
@@ -27,13 +27,42 @@ function creditBon(s){return s.isCredit===true||String(s.recordType||'').toLower
 function creditBonLabel(s){return creditBon(s)&&String(s.orderType||'').toUpperCase()==='KAMBIO'?'KAMBIO':'CREDIT'}
 function money(v){return `CG ${Number(v||0).toFixed(2)}`}
 function render(){const box=$('orders');const list=sales.sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));const unread=list.filter(s=>!isRead(s));$('newBadge').textContent=`${unread.length} NIEUW`;$('newBadge').classList.toggle('hidden',unread.length===0);box.innerHTML=list.length?'':'<div class="panel meta">Nog geen bestellingen.</div>';for(const s of list){const card=document.createElement('div');card.className='card '+(!isRead(s)?'new':'');const items=sortedItems(s).map(i=>`<div><strong>${safe(i.name||'')}</strong>${i.isSpecial?' <strong style="color:#b91c1c">SPECIAL</strong>':''}${i.productCode?` · ${safe(i.productCode)}`:''} · ${safe(i.unitLabel||(i.unitType||'each').toUpperCase())} · <strong>${Number(i.qty||0)}</strong> · ${money(i.price)} · <strong>${money(Number(i.qty||0)*Number(i.price||0))}</strong></div>`).join('');card.innerHTML=`<div class="row" style="justify-content:space-between"><div><strong>${creditBon(s)?`<span style="color:#b91c1c">${creditBonLabel(s)} · </span>`:''}${safe(s.customerName||'Onbekende klant')}</strong><div class="meta">Bon ${safe(s.pickOrderNumber||'—')} · ${safe(dateText(s))} · Totaal ${money(s.total)}</div></div>${!isRead(s)?'<span class="badge">NIEUW</span>':'<span class="meta">GEOPEND</span>'}</div><div id="d-${s.id}" class="order-detail ${openOrderIds.has(s.id)?'open':''}"><div class="order-items">${items}</div>${s.note?`<div><strong>Notitie:</strong> ${safe(s.note)}</div>`:''}</div><div class="row no-print" style="margin-top:12px"><button class="btn light open" data-id="${s.id}">OPEN BON</button><button class="btn print" data-id="${s.id}">PRINT BON</button></div>`;box.appendChild(card)}box.querySelectorAll('.open').forEach(b=>b.onclick=async()=>{const id=b.dataset.id;if(openOrderIds.has(id)){openOrderIds.delete(id)}else{openOrderIds.add(id)}document.getElementById('d-'+id)?.classList.toggle('open',openOrderIds.has(id));if(openOrderIds.has(id))await markRead(id)});box.querySelectorAll('.print').forEach(b=>b.onclick=()=>printOrder(b.dataset.id))}
+const tpClean=x=>String(x??'').trim().replace(/\s+/g,' ');
+const tpKey=x=>tpClean(x).normalize('NFC').toLowerCase();
+const tpRef=()=>doc(db,'adminSettings','toppersDiscount');
+async function tpMark(order,productsHere=[]){
+ if(order.isCredit||tpKey(order.recordType)==='credit'||tpKey(order.orderType)==='kambio')return '';
+ const frame=label=>'<div style="border:3px solid black;color:black;text-align:center;font:bold 16pt Arial;padding:5px;margin:7px 0;break-inside:avoid">'+label+'</div>';
+ const check=frame('KORTING HANDMATIG CONTROLEREN');
+ try{
+  const pending=new Set();let found=false,unknown=false;
+  for(const i of order.items||[]){
+   const p=productsHere.find(p=>p.id===i.productId);
+   const cat=tpKey(i.category||i.productCategory||p?.category);
+   if(cat==='toppers'){found=true;break}
+   if(!cat){if(i.productId)pending.add(i.productId);else unknown=true}
+  }
+  if(!found&&pending.size){
+   const categories=await Promise.all([...pending].map(async id=>tpKey((await getDoc(doc(db,'catalogProducts',id))).data()?.category)));
+   found=categories.includes('toppers');unknown=unknown||categories.includes('');
+  }
+  if(!found)return unknown?check:'';
+  const key=tpKey(order.customerName);
+  if(!key)return check;
+  const snap=await getDocFromServer(tpRef());
+  const names=snap.exists()?snap.data().names:[];
+  if(!Array.isArray(names))return check;
+  return names.some(n=>tpKey(n)===key)?frame('TOPPERS-5'):'';
+ }catch(e){return check}
+}
 async function printOrder(id){
   const s=sales.find(x=>x.id===id);if(!s)return;
   const items=sortedItems(s);
   const lastMQSGlobal=items.reduce((n,i,idx)=>isMQS(i)?idx:n,-1);
   const total=Number(s.total||items.reduce((sum,i)=>sum+Number(i.qty||0)*Number(i.price||0),0));
   const rows=items.map((i,idx)=>{const lineTotal=Number(i.qty||0)*Number(i.price||0);return `<tr class="${idx===lastMQSGlobal&&lastMQSGlobal<items.length-1?'mqs-sep':''}"><td>${safe(i.name||'')}${i.isSpecial?' <strong style="color:#b91c1c">SPECIAL</strong>':''}</td><td>${safe(i.productCode||'')}</td><td>${safe(i.unitLabel||(i.unitType||'each').toUpperCase())}</td><td>${Number(i.qty||0)}</td><td>${money(i.price)}</td><td>${money(lineTotal)}</td><td>${safe(i.productCode||i.code||'')?`<svg class="item-barcode" data-barcode="${safe(i.productCode||i.code||'')}"></svg>`:''}</td></tr>`}).join('');
-  const top=`${hasMQS(s)?'<div class="mqs-title">MQS</div>':''}<h1>${creditBon(s)?creditBonLabel(s)+' BON':'ORDER PICK KORSOU'}</h1><p class="bon-number">Bon: ${safe(s.pickOrderNumber||s.orderNumber||'')}</p><p><strong>Klant:</strong> ${safe(s.customerName||'Onbekende klant')}<br><strong>Datum:</strong> ${safe(dateText(s))}</p>`;
+  const tpLabel=await tpMark(s);
+  const top=`${hasMQS(s)?'<div class="mqs-title">MQS</div>':''}<h1>${creditBon(s)?creditBonLabel(s)+' BON':'ORDER PICK KORSOU'}</h1>${tpLabel}<p class="bon-number">Bon: ${safe(s.pickOrderNumber||s.orderNumber||'')}</p><p><strong>Klant:</strong> ${safe(s.customerName||'Onbekende klant')}<br><strong>Datum:</strong> ${safe(dateText(s))}</p>`;
   // Browser paginates only when the A4 is actually full.
   const html=`<section class="print-page">${top}<table><thead><tr><th>Product</th><th>Code</th><th>Eenheid</th><th>Aantal</th><th>Prijs</th><th>Totaal</th><th>Barcode</th></tr></thead><tbody>${rows}</tbody></table><div class="print-total">Totaal: ${money(total)}</div>${s.note?`<p><strong>Notitie:</strong> ${safe(s.note)}</p>`:''}</section>`;
   $('printPreview').innerHTML=html;
