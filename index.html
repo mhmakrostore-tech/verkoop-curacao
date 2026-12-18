@@ -66,6 +66,7 @@ body.tablet-mode .delete-mqs-group{display:none!important}
  .order-preview .bon-barcode svg{width:38mm!important;height:12mm!important}
  .order-preview .total-box{font-size:16pt!important;text-align:left!important}
 }
+.catalog-order-unit.single-packaging,.mqs-order-unit.single-packaging{appearance:none;-webkit-appearance:none;color:#111827;-webkit-text-fill-color:#111827;opacity:1;cursor:default}
 </style>
 
 <style>
@@ -732,6 +733,12 @@ function spPrices(p){
  return [['each',p.specialEachPrice],['p12',p.specialP12Price],['crt',p.specialCrtPrice]].map(([u,v])=>[u,Number(v)]).filter(([u,n])=>Number.isFinite(n)&&n>0);
 }
 function spOnly(p){return !!p.specialActive&&p.specialOnly===true}
+function lockSinglePackaging(select){
+  if(select.options.length!==1)return;
+  select.selectedIndex=0;
+  select.disabled=true;
+  select.classList.add('single-packaging');
+}
 function spOptions(p,current,normal){
  if(!p.specialActive)return normal;
  const specials=spPrices(p).map(([u,v])=>`<option value="special-${u}" ${current.unitType==='special-'+u?'selected':''}>${u.toUpperCase()} SPECIAL · CG ${v.toFixed(2)}</option>`).join('');
@@ -4445,6 +4452,7 @@ function render(){
             };
           });
           card.querySelectorAll('.mqs-order-unit').forEach(select=>{
+            lockSinglePackaging(select);
             select.addEventListener('focus',clearCatalogSearchForNextProduct);
             select.onchange=()=>{
               const input=card.querySelector(`.mqs-order-qty[data-product="${select.dataset.product}"]`);
@@ -4504,6 +4512,7 @@ function render(){
 
         if([...unit.options].some(o=>o.value===current.unitType))unit.value=current.unitType;
         else if(unit.options.length)unit.value=unit.options[0].value;
+        lockSinglePackaging(unit);
 
         const sync=()=>setCatalogCartItem(p.id,unit.value,qty.value);
         unit.addEventListener('focus',clearCatalogSearchForNextProduct);
