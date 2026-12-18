@@ -692,7 +692,7 @@ window.addEventListener('unhandledrejection',function(e){
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signOut,signInWithEmailAndPassword} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js';
-import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocsFromServer,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
+import {getFirestore,collection,doc,setDoc,getDoc,addDoc,deleteDoc,onSnapshot,serverTimestamp,runTransaction,getDocFromServer,getDocsFromServer,getDocs,writeBatch,query,where} from 'https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js';
 
 const firebaseConfig={apiKey:"AIzaSyAzN8MArYYQhIdhKkZwAI0EiBZla57l-Jg",authDomain:"verkoop-curacao.firebaseapp.com",projectId:"verkoop-curacao",storageBucket:"verkoop-curacao.firebasestorage.app",messagingSenderId:"469707957925",appId:"1:469707957925:web:ab89dc2f2f04ea61188f4c"};
 const OWNER='makro@maxiwholesale.com',ADMIN_EMAILS=[OWNER,'mh.makrostore@gmail.com'],SALES_EMAIL='order@curacao.com',appFirebase=initializeApp(firebaseConfig),auth=getAuth(appFirebase),db=getFirestore(appFirebase),$=id=>document.getElementById(id);
@@ -2975,12 +2975,237 @@ async function deleteOldPickOrder(id){
     msg($('pickMessage'),'Bestelling verwijderen mislukt: '+e.message,true);
   }
 }
+const tpClean=x=>String(x??'').trim().replace(/\s+/g,' ');
+const tpKey=x=>tpClean(x).normalize('NFC').toLowerCase();
+const tpRef=()=>doc(db,'adminSettings','toppersDiscount');
+async function tpMark(order,productsHere=[]){
+ if(order.isCredit||tpKey(order.recordType)==='credit'||tpKey(order.orderType)==='kambio')return '';
+ const frame=label=>'<div style="border:3px solid black;color:black;text-align:center;font:bold 16pt Arial;padding:5px;margin:7px 0;break-inside:avoid">'+label+'</div>';
+ const check=frame('KORTING HANDMATIG CONTROLEREN');
+ try{
+  const pending=new Set();let found=false,unknown=false;
+  for(const i of order.items||[]){
+   const p=productsHere.find(p=>p.id===i.productId);
+   const cat=tpKey(i.category||i.productCategory||p?.category);
+   if(cat==='toppers'){found=true;break}
+   if(!cat){if(i.productId)pending.add(i.productId);else unknown=true}
+  }
+  if(!found&&pending.size){
+   const categories=await Promise.all([...pending].map(async id=>tpKey((await getDoc(doc(db,'catalogProducts',id))).data()?.category)));
+   found=categories.includes('toppers');unknown=unknown||categories.includes('');
+  }
+  if(!found)return unknown?check:'';
+  const key=tpKey(order.customerName);
+  if(!key)return check;
+  const snap=await getDocFromServer(tpRef());
+  const names=snap.exists()?snap.data().names:[];
+  if(!Array.isArray(names))return check;
+  return names.some(n=>tpKey(n)===key)?frame('TOPPERS-5'):'';
+ }catch(e){return check}
+}
+// ORDER PICK: één identieke A4-afdruk voor de beheerder en de losse pagina.
+const pickPrintText=v=>String(v??'').trim();
+const pickPrintMQS=i=>pickPrintText(i.category).toUpperCase()==='MQS';
+const pickPrintMoney=v=>'CG '+Number(v||0).toFixed(2);
+const pickPrintCredit=s=>s.isCredit===true||pickPrintText(s.recordType).toLowerCase()==='credit';
+async function pickPrintItems(order,knownProducts=[]){
+  // Oude bonnen bevatten soms geen categorie. Zoek die dan op product-id op,
+  // zonder de originele bon of catalogusgegevens te wijzigen.
+  const known=new Map(knownProducts.map(p=>[p.id,p]));
+  const loads=new Map();
+  const fetchProduct=id=>{
+    if(known.has(id))return Promise.resolve(known.get(id));
+    if(!loads.has(id))loads.set(id,getDoc(doc(db,'catalogProducts',id)).then(s=>s.data()||null).catch(()=>null));
+    return loads.get(id);
+  };
+  const unitCode=(p,i)=>{
+    if(!p)return '';
+    const u=pickPrintText(i.unitType||i.unitLabel||'each').toLowerCase().replace(/^special-/,'');
+    if(u==='crt'||u.startsWith('crt '))return pickPrintText(p.codeCrt);
+    if(u==='p12')return pickPrintText(p.codeP12);
+    if(u==='p'||u==='pack'||/^p\d+$/.test(u))return pickPrintText(p.codePack);
+    return pickPrintText(p.codeEach||p.productCode||p.code);
+  };
+  const items=await Promise.all((order.items||[]).map(async i=>{
+    let category=pickPrintText(i.category)||pickPrintText(i.productCategory);
+    let code=pickPrintText(i.productCode)||pickPrintText(i.code);
+    let product=known.get(i.productId);
+    if(!product&&i.productId&&(!category||!code))product=await fetchProduct(i.productId);
+    if(!product&&!i.productId&&code){
+      const matches=knownProducts.filter(p=>unitCode(p,i)===code);
+      if(matches.length===1)product=matches[0];
+    }
+    category=category||pickPrintText(product?.category);
+    code=code||unitCode(product,i);
+    return {...i,category,productCode:code};
+  }));
+  return items.sort((a,b)=>Number(pickPrintMQS(b))-Number(pickPrintMQS(a)));
+}
+// Standaard Code 128 (B/C), met checksum en stille zones aan beide kanten.
+// Werkt ook zonder de externe barcodebibliotheek en zonder internetverbinding.
+const pick128Patterns=["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+function pickBarcode(value){
+  const code=pickPrintText(value);
+  if(!code)return '';
+  if(!/^[\x20-\x7e]+$/.test(code))return '<span class="pick-barcode-error">Barcode niet mogelijk</span>';
+  // Kies de kortste geldige Code 128-reeks (B voor tekst, C voor cijferparen).
+  // De twee DP-toestanden voorkomen onnodig brede barcodes bij cijfercodes.
+  const states=Array.from({length:code.length+1},()=>({B:null,C:null}));
+  states[0].B=[104];states[0].C=[105];
+  function update(index,mode,sequence){
+    const old=states[index][mode];
+    if(!old||sequence.length<old.length)states[index][mode]=sequence;
+  }
+  for(let i=0;i<code.length;i++){
+    const {B,C}=states[i];
+    if(B){
+      update(i+1,'B',[...B,code.charCodeAt(i)-32]);
+      if(/^\d{2}$/.test(code.slice(i,i+2)))update(i+2,'C',[...B,99,Number(code.slice(i,i+2))]);
+    }
+    if(C){
+      if(/^\d{2}$/.test(code.slice(i,i+2)))update(i+2,'C',[...C,Number(code.slice(i,i+2))]);
+      update(i+1,'B',[...C,100,code.charCodeAt(i)-32]);
+    }
+  }
+  const end=states[code.length];
+  const seq=(!end.C||(end.B&&end.B.length<=end.C.length)?end.B:end.C).slice();
+  let sum=seq[0];for(let i=1;i<seq.length;i++)sum+=i*seq[i];
+  seq.push(sum%103,106);
+  let x=10;const bars=[];
+  for(const symbol of seq){
+    [...pick128Patterns[symbol]].forEach((w,j)=>{
+      const width=Number(w);
+      if(j%2===0)bars.push('<rect x="'+x+'" y="0" width="'+width+'" height="40"/>');
+      x+=width;
+    });
+  }
+  const width=x+10;
+  const physicalWidth=width*0.33;
+  return '<svg class="pick-barcode" role="img" aria-label="Barcode '+safe(code)+'" data-code="'+safe(code)+'" width="'+physicalWidth.toFixed(2)+'mm" height="11mm" viewBox="0 0 '+width+' 40" preserveAspectRatio="none" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg"><rect width="'+width+'" height="40" fill="white"/><g fill="black">'+bars.join('')+'</g></svg>';
+}
+function pickPrintLabel(s){
+  if(!s.orderType)return '';
+  let base=String(s.orderType);
+  let credit=!!s.creditOption;
+  if(base==='CREDIT'&&!pickPrintCredit(s)){base='E.C';credit=true}
+  return base+(credit?' + CREDIT':'');
+}
+const pickPrintCss=`
+@page{size:A4 portrait;margin:12mm}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;width:186mm;font:10pt Arial,sans-serif;color:#111;background:#fff}
+.pick-sheet{position:relative;width:186mm;height:272mm;margin:0;padding:0;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}
+.pick-sheet:last-child{break-after:auto;page-break-after:auto}
+.pick-content{display:flow-root}
+.pick-mqs-heading{font-size:28px;font-weight:900;text-align:center;margin:0 0 12px}
+h1{font-size:18px;margin:0 0 5px}
+p{margin:5px 0;overflow-wrap:anywhere}
+.pick-bon-number{font-size:18px;font-weight:900}
+.pick-repeat{font-size:16px;font-weight:900;border-bottom:2px solid #111;padding:0 0 5px;margin:0 0 6px;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{padding:3px 4px;border-bottom:1px solid #ddd;text-align:left;vertical-align:middle;font-size:10pt;line-height:1.12;overflow-wrap:anywhere}
+th{font-weight:700}
+tr{break-inside:avoid;page-break-inside:avoid}
+.pick-mqs-sep td{border-bottom:5px solid #111}
+.pick-barcode-cell{text-align:right;padding-right:0}
+.pick-barcode{display:inline-block;max-width:100%;height:11mm;vertical-align:middle}
+.pick-barcode-error{font-size:8pt}
+.pick-total{font-size:22px;font-weight:900;text-align:right;margin-top:6px;overflow-wrap:anywhere}
+.pick-note{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.pick-turn-arrow{position:absolute;right:0;bottom:0;width:12mm;height:12mm}
+`;
+function pickPrintFrame(order,items,tpLabel,date){
+  const old=document.getElementById('orderPickPrintFrame');if(old)old.remove();
+  const iframe=document.createElement('iframe');
+  iframe.id='orderPickPrintFrame';
+  iframe.setAttribute('aria-hidden','true');
+  iframe.tabIndex=-1;
+  Object.assign(iframe.style,{position:'fixed',left:'-10000px',top:'0',width:'186mm',height:'272mm',border:'0',pointerEvents:'none'});
+  document.body.appendChild(iframe);
+  const d=iframe.contentDocument;
+  try{
+    d.open();d.write('<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>ORDER PICK BON</title><style>'+pickPrintCss+'</style></head><body></body></html>');d.close();
+    const customer=safe(order.customerName||'Onbekende klant');
+    const number=safe(order.pickOrderNumber||order.orderNumber||'');
+    const title=pickPrintCredit(order)?(pickPrintText(order.orderType).toUpperCase()==='KAMBIO'?'KAMBIO BON':'CREDIT BON'):'ORDER PICK KORSOU';
+    const label=pickPrintLabel(order);
+    const header=(items.some(pickPrintMQS)?'<div class="pick-mqs-heading">MQS</div>':'')+
+      '<h1>'+title+'</h1>'+tpLabel+'<p class="pick-bon-number">Bon: '+number+'</p><p><strong>Klant:</strong> '+customer+'<br><strong>Datum:</strong> '+safe(date)+(label?'<br><strong>Bestelling:</strong> '+safe(label):'')+'</p>';
+    const repeat='<div class="pick-repeat">'+customer+(number?' · Bon: '+number:'')+'</div>';
+    const tableHtml='<table><colgroup><col style="width:26%"><col style="width:10%"><col style="width:9%"><col style="width:7%"><col style="width:11%"><col style="width:11%"><col style="width:26%"></colgroup><thead><tr><th>Product</th><th>Code</th><th>Eenheid</th><th>Aantal</th><th>Prijs</th><th>Totaal</th><th class="pick-barcode-cell">Barcode</th></tr></thead><tbody></tbody></table>';
+    const pages=[];
+    let sheet,content,table,tbody;
+    const newPage=()=>{
+      sheet=d.createElement('section');sheet.className='pick-sheet';
+      content=d.createElement('div');content.className='pick-content';
+      content.innerHTML=pages.length?repeat:header;
+      sheet.append(content);d.body.append(sheet);pages.push(sheet);table=tbody=null;
+    };
+    const addTable=()=>{
+      if(tbody)return;
+      content.insertAdjacentHTML('beforeend',tableHtml);
+      table=content.lastElementChild;tbody=table.tBodies[0];
+    };
+    const fits=()=>content.getBoundingClientRect().height<=sheet.getBoundingClientRect().height-13*96/25.4;
+    const removeEmptyTable=()=>{if(tbody&&!tbody.children.length){table.remove();table=tbody=null}};
+    newPage();
+    const lastMQS=items.reduce((n,i,index)=>pickPrintMQS(i)?index:n,-1);
+    items.forEach((item,index)=>{
+      const line=Number(item.qty||0)*Number(item.price||0);
+      const row=d.createElement('tr');
+      if(index===lastMQS&&index<items.length-1)row.className='pick-mqs-sep';
+      row.innerHTML='<td>'+safe(item.name||'')+(item.isSpecial?' <strong style="color:#b91c1c">SPECIAL</strong>':'')+
+        '</td><td>'+safe(item.productCode)+'</td><td>'+safe(item.unitLabel||(item.unitType||'each').toUpperCase())+
+        '</td><td>'+Number(item.qty||0)+'</td><td>'+pickPrintMoney(item.price)+'</td><td>'+pickPrintMoney(line)+
+        '</td><td class="pick-barcode-cell">'+pickBarcode(item.productCode)+'</td>';
+      addTable();tbody.append(row);
+      if(!fits()){
+        row.remove();removeEmptyTable();
+        newPage();addTable();tbody.append(row);
+        if(!fits())throw new Error('Een productregel is te lang voor A4.');
+      }
+    });
+    const total=d.createElement('div');total.className='pick-total';
+    total.textContent='Totaal: '+pickPrintMoney(order.total??items.reduce((sum,i)=>sum+Number(i.qty||0)*Number(i.price||0),0));
+    content.append(total);
+    if(!fits()){total.remove();newPage();content.append(total)}
+    // Normale notities blijven bij elkaar. Zeer lange notities krijgen zo nodig een vervolgpagina.
+    let note=String(order.note||'');
+    let first=true;
+    while(note){
+      const part=d.createElement('div');part.className='pick-note';
+      const prefix=first?'Notitie: ':'Notitie (vervolg): ';
+      part.textContent=prefix+note;content.append(part);
+      if(fits())break;
+      let lo=0,hi=note.length;
+      while(lo<hi){
+        const mid=Math.ceil((lo+hi)/2);
+        part.textContent=prefix+note.slice(0,mid);
+        if(fits())lo=mid;else hi=mid-1;
+      }
+      if(!lo){part.remove();newPage();continue}
+      part.textContent=prefix+note.slice(0,lo);
+      note=note.slice(lo);first=false;newPage();
+    }
+    // Elke echte vervolgpagina krijgt een dikke zwarte pijl; de laatste nooit.
+    pages.slice(0,-1).forEach(p=>p.insertAdjacentHTML('beforeend','<svg class="pick-turn-arrow" aria-label="Vervolg op volgende pagina" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><path fill="black" d="M19 3H29V27H44L24 46 4 27H19Z"/></svg>'));
+    return iframe;
+  }catch(e){iframe.remove();throw e}
+}
+function pickPrintNow(frame){
+  const win=frame.contentWindow;
+  win.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),100),{once:true});
+  win.focus();win.print();
+}
 async function printPickOrder(id){
   const s=sales.find(x=>x.id===id);if(!s)return;
-  const rows=(s.items||[]).map(i=>`<tr><td>${safe(i.name||'')}</td><td>${safe(i.productCode||'')}</td><td>${safe(i.unitLabel||(i.unitType||'each').toUpperCase())}</td><td>${Number(i.qty||0)}</td></tr>`).join('');
-  $('pickPrintPreview').innerHTML=`<h1>ORDER PICK BON</h1><div style="margin:14px 0"><strong>Klant:</strong> ${safe(s.customerName||'Onbekende klant')}<br><strong>Datum:</strong> ${safe(pickOrderDate(s))}${s.orderType?`<br><strong>Bestelling:</strong> ${safe(storedOrderLabel(s))}`:''}</div><table class="order-table"><thead><tr><th>Product</th><th>Code</th><th>Eenheid</th><th>Aantal</th></tr></thead><tbody>${rows}</tbody></table>${s.note?`<div style="margin-top:14px"><strong>Notitie:</strong> ${safe(s.note)}</div>`:''}`;
-  await markPickSeen(id);
-  window.print();
+  try{
+    const items=await pickPrintItems(s,products);
+    const tpLabel=await tpMark({...s,items},products);
+    const frame=pickPrintFrame(s,items,tpLabel,pickOrderDate(s));
+    await markPickSeen(id);
+    pickPrintNow(frame);
+  }catch(e){msg($('pickMessage'),'Printen mislukt: '+e.message,true)}
 }
 function playPickSound(){
   try{
