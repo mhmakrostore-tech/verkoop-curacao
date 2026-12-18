@@ -95,7 +95,7 @@ window.addEventListener('unhandledrejection',function(e){
 <section id="login" class="login hidden"><div class="login-card"><h1>Verkoop Curaçao</h1><p>Log in met het toegewezen account.</p><label>E-mailadres</label><input id="loginEmail" type="email" autocomplete="username" placeholder="naam@curacao.com"><label>Wachtwoord</label><input id="loginPassword" type="password" autocomplete="current-password" placeholder="Wachtwoord"><button id="loginBtn" class="btn primary" type="button" style="margin-top:14px;width:100%">Inloggen</button><div id="loginMsg" class="message"></div></div></section>
 <div id="app" class="hidden">
 <header class="top"><div><h1>Verkoop Curaçao</h1><small id="email"></small></div><button id="logoutBtn" class="btn ghost">Uitloggen</button></header>
-<nav class="tabs"><button data-tab="catalog" class="active">Catalogus</button><button data-tab="add">Product toevoegen</button><button data-tab="credit">CREDIT / KAMBIO maken</button><button data-tab="customers">Klanten & historie</button><button data-tab="cpHistory">Klant Historie</button><button data-tab="pick">ORDER PICK <span id="pickTabBadge" class="pick-unread hidden">0</span></button><button id="crTab" class="hidden" data-tab="crView">Overzicht Credit / Kambio</button><button class="hidden" data-tab="tpDiscount">TOPPERS 5%</button></nav>
+<nav class="tabs"><button data-tab="catalog" class="active">Catalogus</button><button data-tab="add">Product toevoegen</button><button data-tab="credit">CREDIT / KAMBIO maken</button><button data-tab="customers">Klanten & historie</button><button data-tab="cpHistory">Klant Historie</button><button data-tab="pick">ORDER PICK <span id="pickTabBadge" class="pick-unread hidden">0</span></button><button id="crTab" class="hidden" data-tab="crView">Overzicht Credit / Kambio</button><button class="hidden" data-tab="tpDiscount">TOPPERS 5%</button><button class="hidden" data-tab="specialHistory">SPECIAL HISTORIE</button></nav>
 <main>
 <button id="spNotice" hidden style="width:100%;text-align:left;background:#fff0ec;border:2px solid #ae221a;color:#921816;font-weight:bold;border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer"></button>
 <button id="crBanner" hidden style="background:#a51e19;color:white;width:100%;border:0;border-radius:9px;padding:14px;font-weight:800;cursor:pointer;margin-bottom:12px"></button>
@@ -108,6 +108,17 @@ window.addEventListener('unhandledrejection',function(e){
 <p id="tpStatus" role="status"></p><h3 id="tpCount">Bedrijven met 5% korting</h3>
 <input type="search" id="tpSearch" placeholder="Zoek in de kortingslijst" aria-label="Zoek in kortingslijst">
 <div id="tpList"></div></div></section>
+<section id="specialHistory" class="tab"><div class="panel">
+  <h2>SPECIAL HISTORIE</h2>
+  <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
+    <label style="flex:1;min-width:220px">Zoeken<input id="shSearch" type="search" placeholder="Bedrijfsnaam, productcode of productnaam" autocomplete="off"></label>
+    <label>Jaar<select id="shYear"><option value="">Alle jaren</option></select></label>
+    <label>Maand<select id="shMonth"><option value="">Alle maanden</option></select></label>
+    <button type="button" class="btn light" id="shPrint" disabled>Print overzicht</button>
+  </div>
+  <p id="shStatus" role="status" class="meta">SPECIAL-bestellingen laden…</p>
+  <div id="shResults"></div>
+</div></section>
 <section id="crView" class="tab"><div class="panel"><h2>Credit / Kambio</h2><label style="display:block;max-width:520px;margin-bottom:14px">Overzicht<select id="crScope"><option value="firm">Per bedrijf</option><option value="all">Per product – alle bedrijven</option></select></label><label id="crSearchCompany" style="display:block;max-width:520px;margin-bottom:16px">Zoek op bedrijfsnaam<input id="crClient" type="search" list="crCompanies" placeholder="Typ een bedrijfsnaam of kies uit de lijst" autocomplete="off"></label><datalist id="crCompanies"></datalist><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end"><label>Jaar<select id="crYear"></select></label><label>Maand<select id="crMonth"></select></label><label>Soort bon<select id="crKind"><option value="">Credit en Kambio</option><option value="Kambio">Alleen Kambio</option><option value="Credit">Alleen Credit</option></select></label><label>Product<input id="crProduct" type="search" placeholder="Code of naam"></label><button class="btn" id="crPrint">Print overzicht</button></div><div id="crResults" aria-live="polite"></div></div></section>
 <section id="catalog" class="tab active">
 
@@ -2785,7 +2796,7 @@ function applyRoleUI(){
   document.body.classList.toggle('tablet-mode',isSales);
 
   document.querySelectorAll('.tabs button').forEach(btn=>{
-    const adminTabs=['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit','tpDiscount'];
+    const adminTabs=['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit','tpDiscount','specialHistory'];
     const salesTabs=['catalog','credit','cpHistory'];
     const keep=(isSales?salesTabs:adminTabs).includes(btn.dataset.tab);
     btn.classList.toggle('hidden',!keep);
@@ -3540,16 +3551,99 @@ $('drSave').onclick=drSave;$('drDate').value=new Date().toLocaleDateString('en-C
 $('drCompany').oninput=()=>drFillCustomer('name');$('drCustomerNumber').oninput=()=>drFillCustomer('number');$('drCompanySearch').oninput=drRender;$('drSearchAll').oninput=drRender;
 $('drProductSearch').oninput=()=>{if(drProduct&&$('drProductSearch').value!==drProduct.name){drProduct=null;$('drSelectedProduct').textContent='Nog geen product gekozen'}drFindProducts()};
 
+// SPECIAL HISTORIE: lees uitsluitend de opgeslagen verkoopregels, nooit de huidige catalogusprijs.
+let shLoaded=false,shError='',shCached=false;
+function shDate(s){
+  const ts=s.createdAt;
+  const ms=typeof ts?.toMillis==='function'?ts.toMillis():typeof ts?.seconds==='number'?ts.seconds*1000:NaN;
+  if(!Number.isFinite(ms))return {ms:0,day:'',label:'Datum onbekend'};
+  const d=new Date(ms);
+  if(!Number.isFinite(d.getTime()))return {ms:0,day:'',label:'Datum onbekend'};
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Curacao',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+  const value=type=>parts.find(p=>p.type===type)?.value||'';
+  const day=value('year')+'-'+value('month')+'-'+value('day');
+  return {ms,day,label:value('day')+'-'+value('month')+'-'+value('year')};
+}
+function shRows(data){
+  const rows=[];
+  for(const s of data){
+    const type=String(s.orderType||'').trim().toLowerCase();
+    if(s.isCredit===true||String(s.recordType||'').toLowerCase()==='credit'||type==='kambio'||!Array.isArray(s.items))continue;
+    const customer=String(s.customerName||'').trim().replace(/\s+/g,' ')||'Onbekende klant';
+    const date=shDate(s);
+    for(const i of s.items){
+      const qty=Number(i?.qty);
+      if(i?.isSpecial!==true||!Number.isFinite(qty)||qty<=0)continue;
+      const price=i.price==null||i.price===''?NaN:Number(i.price);
+      rows.push({customer,key:customer.toLowerCase(),...date,docId:s.id,bon:String(s.pickOrderNumber||s.orderNumber||'—'),code:String(i.productCode||i.code||'—'),name:String(i.name||'Naam onbekend'),unit:String(i.unitLabel||i.unitType||'EACH').toUpperCase(),qty,price});
+    }
+  }
+  return rows.sort((a,b)=>b.ms-a.ms);
+}
+function shGroup(rows,year,month,search){
+  const query=String(search||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const groups=new Map();
+  for(const r of rows){
+    if(year&&r.day.slice(0,4)!==year)continue;
+    if(month&&r.day.slice(5,7)!==month)continue;
+    if(query&&!([r.customer,r.code,r.name].join(' ').toLowerCase().includes(query)))continue;
+    if(!groups.has(r.key))groups.set(r.key,{key:r.key,customer:r.customer,rows:[],orders:new Set()});
+    const g=groups.get(r.key);
+    g.rows.push(r);g.orders.add(r.docId);
+  }
+  return [...groups.values()].sort((a,b)=>a.customer.localeCompare(b.customer,'nl',{sensitivity:'base'}));
+}
+function shTable(rows){
+  return '<div style="overflow:auto;margin-top:10px"><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr><th>Datum</th><th>Bonnummer</th><th>Code</th><th>Product</th><th>Verpakking</th><th>Aantal</th><th>SPECIAL-prijs per verpakking</th></tr></thead><tbody>'+rows.map(r=>'<tr style="border-top:1px solid #e5e7eb"><td style="padding:9px 4px;white-space:nowrap">'+safe(r.label)+'</td><td>'+safe(r.bon)+'</td><td>'+safe(r.code)+'</td><td>'+safe(r.name)+'</td><td>'+safe(r.unit)+'</td><td>'+safe(r.qty)+'</td><td style="white-space:nowrap;font-weight:bold;color:#b91c1c">'+(Number.isFinite(r.price)?'CG '+r.price.toFixed(2):'Onbekend')+'</td></tr>').join('')+'</tbody></table></div>';
+}
+function renderSpecialHistory(){
+  if(currentRole!=='owner')return;
+  if(!$('specialHistory').classList.contains('active'))return;
+  const box=$('shResults'),year=$('shYear'),month=$('shMonth'),status=$('shStatus');
+  if(!shLoaded){
+    box.replaceChildren();$('shPrint').disabled=true;
+    status.textContent=shError||'SPECIAL-bestellingen laden…';
+    return;
+  }
+  const rows=shRows(sales);
+  const selectedYear=year.value;
+  const years=[...new Set(rows.map(r=>r.day.slice(0,4)).filter(Boolean))].sort().reverse();
+  if(selectedYear&&!years.includes(selectedYear))years.push(selectedYear);
+  year.innerHTML='<option value="">Alle jaren</option>'+years.map(y=>'<option value="'+safe(y)+'">'+safe(y)+'</option>').join('');
+  year.value=selectedYear;
+  const groups=shGroup(rows,year.value,month.value,$('shSearch').value);
+  const opened=new Set([...box.querySelectorAll('details[open]')].map(d=>d.dataset.company));
+  const orderCount=groups.reduce((n,g)=>n+g.orders.size,0);
+  status.textContent=(shError?shError+' — laatst geladen gegevens. ':shCached?'Opgeslagen gegevens; wacht op verbinding voor de laatste bestellingen. ':'')+groups.length+' bedrijven · '+orderCount+' SPECIAL-bonnen';
+  $('shPrint').disabled=!groups.length;
+  box.innerHTML=groups.length?groups.map(g=>'<details class="history-card" data-company="'+safe(g.key)+'"'+(opened.has(g.key)?' open':'')+'><summary style="cursor:pointer;font-weight:800;color:#991b1b;padding:4px 0">'+safe(g.customer)+' <span class="meta"> · '+g.orders.size+' '+(g.orders.size===1?'SPECIAL-bon':'SPECIAL-bonnen')+' · '+g.rows.length+' '+(g.rows.length===1?'productregel':'productregels')+'</span></summary>'+shTable(g.rows)+'</details>').join(''):'<p>Geen SPECIAL-bestellingen gevonden.</p>';
+}
+$('shMonth').innerHTML='<option value="">Alle maanden</option>'+'Januari Februari Maart April Mei Juni Juli Augustus September Oktober November December'.split(' ').map((m,i)=>'<option value="'+String(i+1).padStart(2,'0')+'">'+m+'</option>').join('');
+for(const id of ['shSearch','shYear','shMonth'])$(id).oninput=renderSpecialHistory;
+$('shPrint').onclick=()=>{
+  if(currentRole!=='owner'||!shLoaded)return;
+  const groups=shGroup(shRows(sales),$('shYear').value,$('shMonth').value,$('shSearch').value);
+  if(!groups.length)return;
+  const w=window.open('','_blank');if(!w)return alert('Sta pop-ups toe om te printen.');
+  const period=$('shYear').selectedOptions[0].textContent+' · '+$('shMonth').selectedOptions[0].textContent;
+  const notice=shError||shCached?' <p>Let op: laatst geladen gegevens.</p>':'';
+  w.document.write('<!doctype html><html lang="nl"><head><meta charset="utf-8"><title>SPECIAL HISTORIE</title><style>@page{size:A4 landscape;margin:10mm}body{font:12px Arial;color:#111}h2,h3{margin:10px 0}h3{break-after:avoid}table{border-collapse:collapse;width:100%;margin-bottom:14px}th,td{padding:6px;border-bottom:1px solid #bbb;text-align:left}thead{display:table-header-group}tr{break-inside:avoid}div{overflow:visible!important}</style></head><body><h2>SPECIAL HISTORIE</h2><p>'+safe(period)+($('shSearch').value.trim()?' · '+safe($('shSearch').value.trim()):'')+'</p>'+notice+groups.map(g=>'<h3>'+safe(g.customer)+' · '+g.orders.size+' SPECIAL-bonnen</h3>'+shTable(g.rows)).join('')+'</body></html>');
+  w.document.close();w.focus();w.print();
+};
+
 function startOwnerListeners(){
   onSnapshot(collection(db,'discountReturns'),snap=>{drEntries=snap.docs.map(d=>({id:d.id,...d.data()}));drRender();drLookupInvoice()},e=>msg($('drMessage'),'Registraties laden mislukt: '+e.message,true));
-  onSnapshot(collection(db,'sales'),s=>{
+  onSnapshot(collection(db,'sales'),{includeMetadataChanges:true},s=>{
+    const shPreviouslyLoaded=shLoaded;
     sales=s.docs.map(d=>({id:d.id,...d.data()}));
+    shLoaded=true;shError='';shCached=!!s.metadata?.fromCache;renderSpecialHistory();
+    if(shPreviouslyLoaded&&s.docChanges().length===0)return; // Alleen de verbindingsstatus is veranderd.
     crRefresh(sales);
     renderHistory();
     renderPickOrders();
     const existingNames=[...new Set(sales.map(x=>cleanCustomerName(x.customerName)).filter(Boolean))];
     Promise.all(existingNames.map(name=>ensureCustomerExists(name))).catch(e=>console.warn('Klanten migreren overgeslagen:',e));
-  },e=>msg($('saleMessage'),e.message,true));
+  },e=>{msg($('saleMessage'),e.message,true);shError='SPECIAL-bestellingen laden mislukt: '+e.message;renderSpecialHistory();});
 
   onSnapshot(collection(db,'customers'),s=>{
     customers=s.docs.map(d=>({id:d.id,...d.data()}));
@@ -5230,7 +5324,7 @@ if($('cpHistorySearch'))$('cpHistorySearch').oninput=renderCounterpointHistory;
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   if(currentRole==='sales'&&!['catalog','credit','cpHistory'].includes(b.dataset.tab))return;
-  if(currentRole==='owner'&&!['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit','tpDiscount'].includes(b.dataset.tab))return;
+  if(currentRole==='owner'&&!['catalog','add','customers','cpHistory','pick','discountReturns','crView','credit','tpDiscount','specialHistory'].includes(b.dataset.tab))return;
   if(currentRole==='pick'&&b.dataset.tab!=='pick')return;
   if(b.dataset.tab!=='add'){stopScanner();stopMakroScanner();stopWarehouseScanner();stopToppersScanner();}
   if(b.dataset.tab!=='catalog')stopCatalogScanner();
@@ -5240,6 +5334,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   b.classList.add('active');
   $(b.dataset.tab).classList.add('active');
   if(b.dataset.tab==='cpHistory')loadCounterpointHistoryOnce();
+  if(b.dataset.tab==='specialHistory')renderSpecialHistory();
 });
 $('saveCatalogOrderBtn').onclick=saveCatalogOrder;$('whatsappCatalogOrderBtn').onclick=sendCatalogOrderWhatsApp;$('printCatalogOrderBtn').onclick=printCatalogOrder;$('clearCatalogOrderBtn').onclick=clearCatalogOrder;
 if(!localStorage.getItem('msfkExpiry6MonthsV287')){localStorage.setItem('msfkNotificationDays','180');localStorage.setItem('msfkExpiry6MonthsV287','1');}
@@ -5670,6 +5765,7 @@ $('saveBtn').onclick=async()=>{
 
 $('cancelBtn').onclick=reset;$('search').oninput=render;$('category').onchange=render;$('availability').onchange=render;
 onAuthStateChanged(auth,async u=>{
+  shLoaded=false;shError='';shCached=false;$('shResults').replaceChildren();$('shSearch').value='';$('shYear').value='';$('shMonth').value='';$('shStatus').textContent='SPECIAL-bestellingen laden…';$('shPrint').disabled=true;
   if(tpStop)tpStop();tpStop=null;tpNames=[];$('tpList').replaceChildren();
   $('spNotice').hidden=true;$('crBanner').hidden=true;$('crResults').textContent='';$('crCompanies').innerHTML='';$('crScope').value='firm';$('crKind').value='';$('crClient').value='';$('crProduct').value='';crState={rows:[],alerts:[],spAlerts:[]};
   $('loading').classList.add('hidden');
