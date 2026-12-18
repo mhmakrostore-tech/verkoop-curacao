@@ -142,6 +142,30 @@ function pickPrintLabel(s){
   if(base==='CREDIT'&&!pickPrintCredit(s)){base='E.C';credit=true}
   return base+(credit?' + CREDIT':'');
 }
+// SPECIAL-waarschuwing per bon: aankoop op actieprijs of retour na eerdere SPECIAL.
+function pickSpecialWarnings(order,items,history){
+  const norm=v=>pickPrintText(v).replace(/\s+/g,' ').toLowerCase();
+  const kind=s=>norm(s.orderType)==='kambio'?'KAMBIO':pickPrintCredit(s)?'CREDIT':'';
+  const time=s=>s.createdAt?.toMillis?.()??(s.createdAt?.seconds*1000+(s.createdAt?.nanoseconds||0)/1e6);
+  const code=i=>norm(i.productCode||i.code);
+  const pid=i=>pickPrintText(i.productId);
+  const customer=norm(order.customerName);
+  const before=time(order);
+  const prior=kind(order)&&customer&&Number.isFinite(before)?history.filter(s=>
+    s.id!==order.id&&!kind(s)&&norm(s.customerName)===customer&&time(s)<before
+  ).flatMap(s=>(s.items||[]).filter(i=>i.isSpecial===true&&Number(i.qty)>0)):[];
+  return new Set(items.filter(i=>Number(i.qty)!==0&&(i.isSpecial===true||prior.some(p=>
+    code(i)&&code(p)?code(i)===code(p):!!pid(i)&&pid(i)===pid(p)
+  ))));
+}
+function pickSpecialPrintLabel(order,warnings){
+  if(!warnings.size)return '';
+  const first=warnings.values().next().value;
+  const kind=pickPrintText(order.orderType).toUpperCase()==='KAMBIO'?'KAMBIO':'CREDIT';
+  const details=[order.customerName||'Onbekende klant',first.productCode||first.code,first.name].filter(Boolean).map(safe).join(' · ');
+  return '<div class="pick-special-warning">⚠ SPECIAL · Geen retour op actieaankopen · Controleer '+kind+' · '+details+
+    (warnings.size>1?' · '+warnings.size+' betrokken productregels':'')+'</div>';
+}
 const pickPrintCss=`
 @page{size:A4 portrait;margin:12mm}
 *{box-sizing:border-box}
@@ -164,6 +188,7 @@ tr{break-inside:avoid;page-break-inside:avoid}
 .pick-barcode-error{font-size:8pt}
 .pick-total{font-size:22px;font-weight:900;text-align:right;margin-top:6px;overflow-wrap:anywhere}
 .pick-note{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.pick-special-warning{border:2px solid #991b1b;color:#991b1b;padding:7px;margin:7px 0;font-size:11pt;font-weight:900;overflow-wrap:anywhere;break-inside:avoid;page-break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .pick-turn-arrow{position:absolute;right:0;bottom:0;width:12mm;height:12mm}
 `;
 function pickPrintFrame(order,items,tpLabel,date){
@@ -181,8 +206,10 @@ function pickPrintFrame(order,items,tpLabel,date){
     const number=safe(order.pickOrderNumber||order.orderNumber||'');
     const title=pickPrintCredit(order)?(pickPrintText(order.orderType).toUpperCase()==='KAMBIO'?'KAMBIO BON':'CREDIT BON'):'ORDER PICK KORSOU';
     const label=pickPrintLabel(order);
+    const specialWarnings=pickSpecialWarnings(order,items,sales);
+    const specialLabel=pickSpecialPrintLabel(order,specialWarnings);
     const header=(items.some(pickPrintMQS)?'<div class="pick-mqs-heading">MQS</div>':'')+
-      '<h1>'+title+'</h1>'+tpLabel+'<p class="pick-bon-number">Bon: '+number+'</p><p><strong>Klant:</strong> '+customer+'<br><strong>Datum:</strong> '+safe(date)+(label?'<br><strong>Bestelling:</strong> '+safe(label):'')+'</p>';
+      '<h1>'+title+'</h1>'+specialLabel+tpLabel+'<p class="pick-bon-number">Bon: '+number+'</p><p><strong>Klant:</strong> '+customer+'<br><strong>Datum:</strong> '+safe(date)+(label?'<br><strong>Bestelling:</strong> '+safe(label):'')+'</p>';
     const repeat='<div class="pick-repeat">'+customer+(number?' · Bon: '+number:'')+'</div>';
     const tableHtml='<table><colgroup><col style="width:26%"><col style="width:10%"><col style="width:9%"><col style="width:7%"><col style="width:11%"><col style="width:11%"><col style="width:26%"></colgroup><thead><tr><th>Product</th><th>Code</th><th>Eenheid</th><th>Aantal</th><th>Prijs</th><th>Totaal</th><th class="pick-barcode-cell">Barcode</th></tr></thead><tbody></tbody></table>';
     const pages=[];
@@ -206,7 +233,7 @@ function pickPrintFrame(order,items,tpLabel,date){
       const line=Number(item.qty||0)*Number(item.price||0);
       const row=d.createElement('tr');
       if(index===lastMQS&&index<items.length-1)row.className='pick-mqs-sep';
-      row.innerHTML='<td>'+safe(item.name||'')+(item.isSpecial?' <strong style="color:#b91c1c;display:block;white-space:nowrap">*** SPECIAL</strong>':'')+
+      row.innerHTML='<td>'+safe(item.name||'')+(item.isSpecial?' <strong style="color:#b91c1c;display:block;white-space:nowrap">*** SPECIAL</strong>':specialWarnings.has(item)?' <strong style="color:#b91c1c;display:block">⚠ SPECIAL · Controleer retour</strong>':'')+
         '</td><td>'+safe(item.productCode)+'</td><td>'+safe(item.unitLabel||(item.unitType||'each').toUpperCase())+
         '</td><td>'+Number(item.qty||0)+'</td><td>'+pickPrintMoney(item.price)+'</td><td>'+pickPrintMoney(line)+
         '</td><td class="pick-barcode-cell">'+pickBarcode(item.productCode)+'</td>';
