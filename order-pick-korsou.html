@@ -206,7 +206,7 @@ function pickPrintFrame(order,items,tpLabel,date){
       const line=Number(item.qty||0)*Number(item.price||0);
       const row=d.createElement('tr');
       if(index===lastMQS&&index<items.length-1)row.className='pick-mqs-sep';
-      row.innerHTML='<td>'+safe(item.name||'')+(item.isSpecial?' <strong style="color:#b91c1c">SPECIAL</strong>':'')+
+      row.innerHTML='<td>'+safe(item.name||'')+(item.isSpecial?' <strong style="color:#b91c1c">*** SPECIAL</strong>':'')+
         '</td><td>'+safe(item.productCode)+'</td><td>'+safe(item.unitLabel||(item.unitType||'each').toUpperCase())+
         '</td><td>'+Number(item.qty||0)+'</td><td>'+pickPrintMoney(item.price)+'</td><td>'+pickPrintMoney(line)+
         '</td><td class="pick-barcode-cell">'+pickBarcode(item.productCode)+'</td>';
