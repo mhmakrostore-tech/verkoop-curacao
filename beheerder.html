@@ -98,7 +98,7 @@ window.addEventListener('unhandledrejection',function(e){
 <main>
 <button id="spNotice" hidden style="width:100%;text-align:left;background:#fff0ec;border:2px solid #ae221a;color:#921816;font-weight:bold;border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer"></button>
 <button id="crBanner" hidden style="background:#a51e19;color:white;width:100%;border:0;border-radius:9px;padding:14px;font-weight:800;cursor:pointer;margin-bottom:12px"></button>
-<section id="crView" class="tab"><div class="panel"><h2>Credit / Kambio</h2><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end"><label>Jaar<select id="crYear"></select></label><label>Maand<select id="crMonth"></select></label><label>Klant<input id="crClient" type="search" placeholder="Alle klanten"></label><label>Product<input id="crProduct" type="search" placeholder="Code of naam"></label><button class="btn" id="crPrint">Print overzicht</button></div><div id="crResults" aria-live="polite"></div></div></section>
+<section id="crView" class="tab"><div class="panel"><h2>Credit / Kambio</h2><label style="display:block;max-width:520px;margin-bottom:14px">Overzicht<select id="crScope"><option value="firm">Per bedrijf</option><option value="all">Per product – alle bedrijven</option></select></label><label id="crSearchCompany" style="display:block;max-width:520px;margin-bottom:16px">Zoek op bedrijfsnaam<input id="crClient" type="search" list="crCompanies" placeholder="Typ een bedrijfsnaam of kies uit de lijst" autocomplete="off"></label><datalist id="crCompanies"></datalist><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end"><label>Jaar<select id="crYear"></select></label><label>Maand<select id="crMonth"></select></label><label>Soort bon<select id="crKind"><option value="">Credit en Kambio</option><option value="Kambio">Alleen Kambio</option><option value="Credit">Alleen Credit</option></select></label><label>Product<input id="crProduct" type="search" placeholder="Code of naam"></label><button class="btn" id="crPrint">Print overzicht</button></div><div id="crResults" aria-live="polite"></div></div></section>
 <section id="catalog" class="tab active">
 
 <div class="panel catalog-order-panel">
@@ -2643,7 +2643,7 @@ function crBuild(data,catalog=[]){
    if(!(code||i.productId||i.name)||!qty||!Number.isFinite(qty))continue;
    const id=code?'code:'+crNorm(code):i.productId?'id:'+i.productId:'naam:'+crNorm(name);
    const key=JSON.stringify([client,id]),unit=String(i.unitType||i.unitLabel||'EACH').toUpperCase();
-   const row={key,code,client,customer:s.customerName||'Onbekend',name,day,t,qty,unit,kind,doc:s.id,bon:s.pickOrderNumber||s.orderNumber||''};
+   const row={key,itemKey:id,code,client,customer:s.customerName||'Onbekend',name,day,t,qty,unit,kind,doc:s.id,bon:s.pickOrderNumber||s.orderNumber||''};
    if(client&&(code||i.productId)){
     if(!kind&&i.isSpecial===true)specials.set(key,{...row,price:i.price});
     const sale=specials.get(key);
@@ -2688,35 +2688,76 @@ function crRefresh(data){
  $('crYear').value=years.includes(chosen)?chosen:year;
  crShow();
 }
+function crCompanyReport(groups,kind,expand){
+ const firms=new Map();
+ for(const g of groups){
+  if(!firms.has(g.client))firms.set(g.client,[]);
+  firms.get(g.client).push(g);
+ }
+ const fmt=n=>Number(n.toFixed(3));
+ return '<h3>'+firms.size+' '+(firms.size===1?'bedrijf':'bedrijven')+'</h3>'+(firms.size?'<p>Klik op een bedrijf voor de producttotalen. Klik op een product voor de afzonderlijke bonnen.</p>':'<p>Geen retouren gevonden voor deze selectie.</p>')+[...firms.values()].map(list=>{
+  const docs=new Set(list.flatMap(g=>[...g.docs]));
+  const head=kind?'<th>'+kind+'</th>':'<th>Credit</th><th>Kambio</th><th>Totaal</th>';
+  const rows=list.map(g=>'<tr><td>'+crEsc(g.code||'—')+'</td><td><details><summary style="cursor:pointer">'+crEsc(g.name)+'</summary>'+g.lines.map(l=>'<p>'+crNL(l.day)+' · '+crEsc(l.bon)+' · '+l.kind+' × '+l.qty+'</p>').join('')+'</details></td><td>'+crEsc(g.unit)+'</td>'+(kind?'<td><b>'+fmt(g[kind])+'</b></td>':'<td>'+fmt(g.Credit)+'</td><td>'+fmt(g.Kambio)+'</td><td><b>'+fmt(g.Credit+g.Kambio)+'</b></td>')+'<td>'+g.docs.size+'</td></tr>').join('');
+  return '<details class="crFirm" '+(expand||firms.size===1?'open':'')+' style="margin:10px 0;border:1px solid #ddd;border-radius:10px"><summary style="padding:14px;font-weight:800;background:#fff5cd;cursor:pointer">'+crEsc(list[0].customer)+' · '+docs.size+(docs.size===1?' bon':' bonnen')+'</summary><div style="overflow:auto"><table style="width:100%"><thead><tr><th>Code</th><th>Product</th><th>Eenheid</th>'+head+'<th>Bonnen</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ }).join('');
+}
+function crAllProducts(groups,kind){
+ const products=new Map();
+ for(const g of groups){
+  const k=JSON.stringify([g.itemKey,g.unit]);
+  if(!products.has(k))products.set(k,{name:g.name,code:g.code,unit:g.unit,Credit:0,Kambio:0,companies:[],docs:new Set()});
+  const p=products.get(k);
+  p.Credit+=g.Credit;p.Kambio+=g.Kambio;p.companies.push(g);
+  for(const id of g.docs)p.docs.add(id);
+ }
+ const total=p=>p.Credit+p.Kambio;
+ const ranked=[...products.values()].sort((a,b)=>total(b)-total(a)||a.name.localeCompare(b.name,'nl'));
+ if(!ranked.length)return '<p>Geen retouren gevonden voor deze selectie.</p>';
+ const fmt=x=>Number(x.toFixed(3)).toLocaleString('nl-NL',{maximumFractionDigits:3});
+ const head=kind?'<th>'+kind+'</th>':'<th>Credit</th><th>Kambio</th><th>Totaal</th>';
+ const cells=p=>kind?'<td><b>'+fmt(p[kind])+'</b></td>':'<td>'+fmt(p.Credit)+'</td><td>'+fmt(p.Kambio)+'</td><td><b>'+fmt(total(p))+'</b></td>';
+ return '<h3>Per product · Alle bedrijven</h3><p>Hoogste aantallen eerst. Klik op een product voor de verdeling per bedrijf. Elke eenheid staat apart.</p><div style="overflow:auto"><table style="width:100%"><thead><tr><th>Code</th><th>Product</th><th>Eenheid</th>'+head+'<th>Bedrijven</th><th>Bonnen</th></tr></thead><tbody>'+ranked.map(p=>{
+ const firms=p.companies.sort((a,b)=>total(b)-total(a)).map(g=>'<tr><td>'+crEsc(g.customer)+'</td>'+cells(g)+'</tr>').join('');
+ return '<tr><td>'+crEsc(p.code||'—')+'</td><td><details><summary style="cursor:pointer;font-weight:bold">'+crEsc(p.name)+'</summary><table style="background:#fff8de;width:100%"><thead><tr><th>Bedrijf</th>'+head+'</tr></thead><tbody>'+firms+'</tbody></table></details></td><td>'+crEsc(p.unit)+'</td>'+cells(p)+'<td>'+p.companies.length+'</td><td>'+p.docs.size+'</td></tr>';
+ }).join('')+'</tbody></table></div>';
+}
 function crShow(){
  if(currentRole!=='owner')return;
- const prefix=$('crYear').value+($('crMonth').value?'-'+$('crMonth').value:''),q=crNorm($('crClient').value);
- const match=r=>r.day.startsWith(prefix)&&r.client.includes(q)&&crNorm(r.code+' '+r.name).includes(crNorm($('crProduct').value));
- const groups=crGroup(crState.rows.filter(match)),warnings=crState.alerts.filter(match);
- const spList=crState.spAlerts.filter(match);
+ const all=$('crScope').value==='all';
+ $('crSearchCompany').style.display=all?'none':'block';
+ const prefix=$('crYear').value+($('crMonth').value?'-'+$('crMonth').value:''),q=all?'':crNorm($('crClient').value);
+ const kind=$('crKind').value;
+ const inPeriod=r=>r.day.startsWith(prefix)&&(!kind||r.kind===kind);
+ const companies=new Map(crState.rows.filter(inPeriod).map(r=>[r.client,r.customer]));
+ $('crCompanies').innerHTML=[...companies.values()].sort((a,b)=>a.localeCompare(b,'nl')).map(x=>'<option value="'+crEsc(x)+'"></option>').join('');
+ const match=r=>r.day.startsWith(prefix)&&(companies.has(q)&&q?r.client===q:r.client.includes(q))&&crNorm(r.code+' '+r.name).includes(crNorm($('crProduct').value));
+ const groups=crGroup(crState.rows.filter(r=>inPeriod(r)&&match(r))),warnings=crState.alerts.filter(match);
+ if(all){$('crResults').innerHTML=crAllProducts(groups,kind);return;}
+ const spList=crState.spAlerts.filter(r=>inPeriod(r)&&match(r));
  const spHtml=spList.length?'<h3 style="color:#991b1b">SPECIAL · Controleer retouren ('+spList.length+')</h3><p>Geen retour op SPECIAL-aankopen. Controleer de oorspronkelijke bon. Hetzelfde product kan ook voor de normale prijs zijn gekocht.</p>'+spList.map(a=>{
   const v=a.sale;
   return '<p style="padding:12px;background:#fff0ec;color:#921816;border-left:5px solid #ae221a"><b>'+crEsc([a.customer,a.code,a.name].filter(Boolean).join(' · '))+'</b><br>'+a.kind.toUpperCase()+' · '+crNL(a.day)+' · Bon '+crEsc(a.bon||'—')+' · '+a.qty+' '+crEsc(a.unit)+'<br>Laatste eerdere SPECIAL · '+crNL(v.day)+' · Bon '+crEsc(v.bon||'—')+' · '+v.qty+' '+crEsc(v.unit)+(v.price!=null?' · CG '+crEsc(v.price):'')+'</p>';
  }).join(''):'';
- $('crResults').innerHTML=spHtml+'<h3>Opnieuw besteld na Credit / Kambio ('+warnings.length+')</h3><p>Minstens 3 aparte bonnen (Credit en Kambio samen) in de 90 dagen vóór de bestelling. De gekozen periode geldt voor de besteldatum.</p>'+
+ $('crResults').innerHTML=crCompanyReport(groups,kind,!!q||!!$('crProduct').value)+'<div id="crWarnings">'+spHtml+'<h3>Opnieuw besteld na Credit / Kambio ('+warnings.length+')</h3><p>Minstens 3 aparte bonnen (Credit en Kambio samen) in de 90 dagen vóór de bestelling. De gekozen periode geldt voor de besteldatum.</p>'+
  (warnings.map(w=>'<p style="background:#fff1ee;color:#932819;padding:12px;border-left:4px solid #c02b21"><b>'+crNL(w.day)+' · '+crEsc(w.customer)+' · '+crEsc([w.code,w.name].filter(Boolean).join(" · "))+'</b> opnieuw besteld '+crEsc(w.bon)+'<br>'+w.credit+'× Credit · '+(w.count-w.credit)+'× Kambio · Laatste bon ('+w.lastKind+') op '+crNL(w.last)+'</p>').join('')||'Geen meldingen in deze periode.')+
- '<h3>Credit en Kambio per klant</h3><p>Klik op een product voor de bonnen en datums.</p>'+
- (groups.length?'<div style="overflow:auto"><table><thead><tr><th>Klant</th><th>Code</th><th>Product</th><th>Eenheid</th><th>Credit</th><th>Kambio</th><th>Totaal</th><th>Bonnen</th></tr></thead><tbody>'+groups.map(g=>'<tr><td>'+crEsc(g.customer)+'</td><td>'+crEsc(g.code||'—')+'</td><td><details><summary style="cursor:pointer">'+crEsc(g.name)+'</summary>'+g.lines.map(l=>'<p>'+crNL(l.day)+' · '+crEsc(l.bon)+' · '+l.kind+' × '+l.qty+'</p>').join('')+'</details></td><td>'+crEsc(g.unit)+'</td><td>'+g.Credit+'</td><td>'+g.Kambio+'</td><td>'+(g.Credit+g.Kambio)+'</td><td>'+g.docs.size+'</td></tr>').join('')+'</tbody></table></div>':'Geen retouren in deze periode.');
+ '</div>';
 }
 $('crMonth').innerHTML='<option value="">Heel jaar</option>'+ 'Januari Februari Maart April Mei Juni Juli Augustus September Oktober November December'.split(' ').map((m,i)=>'<option value="'+String(i+1).padStart(2,'0')+'">'+m+'</option>').join('');
-for(const id of ['crClient','crProduct','crYear','crMonth'])$(id).oninput=crShow;
+for(const id of ['crScope','crClient','crProduct','crYear','crMonth','crKind'])$(id).oninput=crShow;
 $('spNotice').onclick=()=>{
  if(currentRole!=='owner'||!crState.spAlerts.length)return;
- $('crYear').value=crState.spAlerts[0].day.slice(0,4);$('crMonth').value='';$('crClient').value='';$('crProduct').value='';crShow();$('crTab').click();$('crResults').scrollIntoView();
+ $('crYear').value=crState.spAlerts[0].day.slice(0,4);$('crMonth').value='';$('crScope').value='firm';$('crKind').value='';$('crClient').value='';$('crProduct').value='';crShow();$('crTab').click();$('crWarnings').scrollIntoView();
 };
 $('crBanner').onclick=()=>{
  if(currentRole!=='owner'||!crState.alerts.length)return;
- $('crYear').value=crState.alerts[0].day.slice(0,4);$('crMonth').value='';$('crClient').value='';$('crProduct').value='';crShow();$('crTab').click();$('crResults').scrollIntoView();
+ $('crYear').value=crState.alerts[0].day.slice(0,4);$('crMonth').value='';$('crScope').value='firm';$('crKind').value='';$('crClient').value='';$('crProduct').value='';crShow();$('crTab').click();$('crWarnings').scrollIntoView();
 };
 $('crPrint').onclick=()=>{
  if(currentRole!=='owner')return;
  const w=window.open('','_blank');if(!w)return alert('Sta pop-ups toe om te printen.');
- w.document.write('<!doctype html><meta charset="utf-8"><title>Credit en Kambio</title><style>body{font:13px Arial}table{border-collapse:collapse;width:100%}td,th{padding:6px;text-align:left;border-bottom:1px solid #bbb}tr,p{break-inside:avoid}div{overflow:visible!important}</style><h2>Credit en Kambio · '+crEsc($('crMonth').selectedOptions[0].textContent)+' '+$('crYear').value+' · '+crEsc($('crClient').value||'Alle klanten')+'</h2>'+$('crResults').innerHTML);
+ const report=$('crResults').cloneNode(true);report.querySelectorAll('.crFirm').forEach(d=>d.open=true);
+ w.document.write('<!doctype html><meta charset="utf-8"><title>Credit en Kambio</title><style>body{font:13px Arial}table{border-collapse:collapse;width:100%}td,th{padding:6px;text-align:left;border-bottom:1px solid #bbb}tr,p{break-inside:avoid}div{overflow:visible!important}</style><h2>'+crEsc($('crKind').value||'Credit en Kambio')+' · '+crEsc($('crMonth').selectedOptions[0].textContent)+' '+$('crYear').value+' · '+crEsc($('crScope').value==='all'?'Alle bedrijven':$('crClient').value||'Alle klanten')+'</h2>'+report.innerHTML);
  w.document.close();w.focus();w.print();
 };
 
@@ -5345,7 +5386,7 @@ $('saveBtn').onclick=async()=>{
 
 $('cancelBtn').onclick=reset;$('search').oninput=render;$('category').onchange=render;$('availability').onchange=render;
 onAuthStateChanged(auth,async u=>{
-  $('spNotice').hidden=true;$('crBanner').hidden=true;$('crResults').textContent='';$('crClient').value='';$('crProduct').value='';crState={rows:[],alerts:[],spAlerts:[]};
+  $('spNotice').hidden=true;$('crBanner').hidden=true;$('crResults').textContent='';$('crCompanies').innerHTML='';$('crScope').value='firm';$('crKind').value='';$('crClient').value='';$('crProduct').value='';crState={rows:[],alerts:[],spAlerts:[]};
   $('loading').classList.add('hidden');
 
   if(!u){
